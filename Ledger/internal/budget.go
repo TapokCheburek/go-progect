@@ -23,16 +23,16 @@ func (b Budget) Validate() error {
 	return nil
 }
 
-func SetBudget(b Budget) error {
-	err := b.Validate()
-	if err != nil {
-		return err
-	}
+func SetBudget(b Budget) {
+	//err := b.Validate()
+	//if err != nil {
+	//	return err
+	//}
 	allBudget[b.category] = b
-	return nil
+	//return nil
 }
 
-func ListBudget() map[string]Budget {
+func ListBudgets() map[string]Budget {
 	return allBudget
 }
 
