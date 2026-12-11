@@ -1,7 +1,7 @@
 package API
 
 import (
-	"Ledger/internal"
+	ledger "Ledger"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -39,17 +39,17 @@ func createTransaction(w http.ResponseWriter, r *http.Request) {
 	}
 	tx := req.ToTransaction()
 	if err := tx.Validate(); err != nil {
-		if errors.Is(err, internal.ErrNegativeAmount) {
+		if errors.Is(err, ledger.ErrNegativeAmount) {
 			http.Error(w, "invalid amount", http.StatusBadRequest)
-		} else if errors.Is(err, internal.ErrNullCategory) {
+		} else if errors.Is(err, ledger.ErrNullCategory) {
 			http.Error(w, "invalid category", http.StatusBadRequest)
 		} else {
 			http.Error(w, "invalid transaction", http.StatusInternalServerError)
 		}
 		return
 	}
-	if err := internal.AddTransaction(tx); err != nil {
-		if errors.Is(err, internal.ErrBudget) {
+	if err := ledger.AddTransaction(tx); err != nil {
+		if errors.Is(err, ledger.ErrBudget) {
 			http.Error(w, "budget exceeded", http.StatusConflict)
 		} else {
 			http.Error(w, "invalid transaction", http.StatusInternalServerError)
@@ -65,7 +65,7 @@ func createTransaction(w http.ResponseWriter, r *http.Request) {
 func listTransactions(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(NewTransactionResponses(internal.ListTransactions()))
+	json.NewEncoder(w).Encode(NewTransactionResponses(ledger.ListTransactions()))
 }
 
 func updateTransaction(w http.ResponseWriter, r *http.Request) { notImplemented(w, r) }
@@ -78,7 +78,7 @@ func getTransaction(w http.ResponseWriter, r *http.Request) {
 
 func listBudgets(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	budgets := internal.ListBudgets()
+	budgets := ledger.ListBudgets()
 	response := make(map[string]BudgetResponse, len(budgets))
 	for category, budget := range budgets {
 		response[category] = NewBudgetResponse(budget)
@@ -95,14 +95,14 @@ func createBudgetRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	budget := req.ToBudget()
 	if err := budget.Validate(); err != nil {
-		if errors.Is(err, internal.ErrNegativeAmount) {
+		if errors.Is(err, ledger.ErrNegativeAmount) {
 			http.Error(w, "invalid amount", http.StatusBadRequest)
-		} else if errors.Is(err, internal.ErrNullCategory) {
+		} else if errors.Is(err, ledger.ErrNullCategory) {
 			http.Error(w, "invalid category", http.StatusBadRequest)
 		}
 		return
 	}
-	internal.SetBudget(budget)
+	ledger.SetBudget(budget)
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusCreated)
 	json.NewEncoder(w).Encode(NewBudgetResponse(budget))

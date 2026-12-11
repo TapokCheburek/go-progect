@@ -1,7 +1,7 @@
-package main
+package ledger_test
 
 import (
-	"Ledger/internal"
+	ledger "Ledger"
 	"errors"
 	"testing"
 )
@@ -32,18 +32,18 @@ func TestValidateTransaction(t *testing.T) {
 		{name: "valid_optional_field", inputValue: inputT{Amount: 1453, Category: "Еда"},
 			want: nil},
 		{name: "zero", inputValue: inputT{Amount: 0, Category: "Еда", Description: "Описание", Date: "01.01.2026"},
-			want: internal.ErrNegativeAmount},
+			want: ledger.ErrNegativeAmount},
 		{name: "negative", inputValue: inputT{Amount: -1, Category: "Еда", Description: "Описание", Date: "01.01.2026"},
-			want: internal.ErrNegativeAmount},
+			want: ledger.ErrNegativeAmount},
 		{name: "nil_category", inputValue: inputT{Amount: 123, Category: "", Description: "Описание", Date: "01.01.2026"},
-			want: internal.ErrNullCategory},
+			want: ledger.ErrNullCategory},
 		{name: "no_category", inputValue: inputT{Amount: 123, Description: "Описание", Date: "01.01.2026"},
-			want: internal.ErrNullCategory},
+			want: ledger.ErrNullCategory},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			transaction := internal.NewTransaction(tc.inputValue.Amount, tc.inputValue.Category, tc.inputValue.Description, tc.inputValue.Date)
+			transaction := ledger.NewTransaction(tc.inputValue.Amount, tc.inputValue.Category, tc.inputValue.Description, tc.inputValue.Date)
 
 			got := transaction.Validate()
 			if !errors.Is(got, tc.want) {
@@ -65,18 +65,18 @@ func TestValidateBudhet(t *testing.T) {
 		{name: "valid_float", inputValue: inputB{Category: "Еда", Limit: 1256.50},
 			want: nil},
 		{name: "zero", inputValue: inputB{Category: "Еда", Limit: 0},
-			want: internal.ErrNegativeLimit},
+			want: ledger.ErrNegativeLimit},
 		{name: "negative", inputValue: inputB{Category: "Еда", Limit: -1},
-			want: internal.ErrNegativeLimit},
+			want: ledger.ErrNegativeLimit},
 		{name: "nil_category", inputValue: inputB{Category: "", Limit: 1000},
-			want: internal.ErrNullCategory},
+			want: ledger.ErrNullCategory},
 		{name: "no_category", inputValue: inputB{Limit: 1000},
-			want: internal.ErrNullCategory},
+			want: ledger.ErrNullCategory},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			budget := internal.NewBudget(tc.inputValue.Category, tc.inputValue.Limit)
+			budget := ledger.NewBudget(tc.inputValue.Category, tc.inputValue.Limit)
 
 			got := budget.Validate()
 			if !errors.Is(got, tc.want) {
@@ -97,21 +97,21 @@ func TestAddTransaction(t *testing.T) {
 		{name: "valid", inputValue: inputT{Amount: 1453, Category: "Еда"},
 			wantErr: nil, countT: 1},
 		{name: "add_over", inputValue: inputT{Amount: 5980, Category: "Еда"},
-			wantErr: internal.ErrBudget, countT: 0},
+			wantErr: ledger.ErrBudget, countT: 0},
 		{name: "add_board", inputValue: inputT{Amount: 5000.0, Category: "Еда"},
 			wantErr: nil, countT: 1},
 	}
-	budget := internal.NewBudget("Еда", 5000)
+	budget := ledger.NewBudget("Еда", 5000)
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			internal.Reset()
-			internal.SetBudget(budget)
+			ledger.Reset()
+			ledger.SetBudget(budget)
 
-			transaction := internal.NewTransaction(tc.inputValue.Amount, tc.inputValue.Category, tc.inputValue.Description, tc.inputValue.Date)
+			transaction := ledger.NewTransaction(tc.inputValue.Amount, tc.inputValue.Category, tc.inputValue.Description, tc.inputValue.Date)
 
-			got := internal.AddTransaction(transaction)
-			gotT := len(internal.ListTransactions())
+			got := ledger.AddTransaction(transaction)
+			gotT := len(ledger.ListTransactions())
 
 			if gotT != tc.countT {
 				t.Errorf("count transactions: %v, got: %v", tc.countT, gotT)

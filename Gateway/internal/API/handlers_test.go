@@ -1,7 +1,7 @@
 package API
 
 import (
-	"Ledger/internal"
+	ledger "Ledger"
 	"encoding/json"
 	"errors"
 	"github.com/stretchr/testify/assert"
@@ -24,16 +24,16 @@ func TestNewBudgetResponse(t *testing.T) {
 		{name: "list_created_budget", method: http.MethodGet, wantStatus: http.StatusOK},
 		{name: "invalid_json", method: http.MethodPost, body: `{"category":`, wantStatus: http.StatusBadRequest},
 	}
-	internal.Reset()
+	ledger.Reset()
 	server := httptest.NewServer(http.StripPrefix("/api", NewAPIRouter()))
 	t.Cleanup(server.Close)
 	want := BudgetResponse{Category: "Еда", Limit: 5000}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Cleanup(func() { delete(internal.ListBudgets(), want.Category) })
+			t.Cleanup(func() { delete(ledger.ListBudgets(), want.Category) })
 			if tc.method == http.MethodGet {
-				internal.SetBudget(internal.NewBudget(want.Category, want.Limit))
+				ledger.SetBudget(ledger.NewBudget(want.Category, want.Limit))
 			}
 
 			req, err := http.NewRequestWithContext(t.Context(), tc.method, server.URL+"/api/budgets", strings.NewReader(tc.body))
@@ -66,7 +66,7 @@ func TestNewBudgetResponse(t *testing.T) {
 					return
 				}
 				assert.Equal(t, want, got)
-				assert.Equal(t, internal.NewBudget(want.Category, want.Limit), internal.ListBudgets()[want.Category])
+				assert.Equal(t, ledger.NewBudget(want.Category, want.Limit), ledger.ListBudgets()[want.Category])
 			case http.StatusOK:
 				var budgets map[string]BudgetResponse
 				if err := decoder.Decode(&budgets); err != nil {
@@ -95,11 +95,11 @@ func TestTransactionsResponse(t *testing.T) {
 			wantStatus: http.StatusCreated,
 			wantTx:     TransactionResponse{ID: 1, Amount: 75.5, Category: "Обеды", Description: "Суп", Date: "2026-12-10"},
 		},
-		{name: "exceeded", body: `{"amount":101,"category":"Обеды","date":"2026-12-10"}`, wantStatus: http.StatusConflict, wantError: internal.ErrBudget},
+		{name: "exceeded", body: `{"amount":101,"category":"Обеды","date":"2026-12-10"}`, wantStatus: http.StatusConflict, wantError: ledger.ErrBudget},
 		{name: "bad_json", body: `{"amount":`, wantStatus: http.StatusBadRequest, wantError: io.ErrUnexpectedEOF},
 	}
 
-	internal.Reset()
+	ledger.Reset()
 	server := httptest.NewServer(http.StripPrefix("/api", NewAPIRouter()))
 	t.Cleanup(server.Close)
 	client := server.Client()
@@ -107,7 +107,7 @@ func TestTransactionsResponse(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Cleanup(internal.Reset)
+			t.Cleanup(ledger.Reset)
 
 			budget, err := client.Post(server.URL+"/api/budgets", "application/json", strings.NewReader(`{"category":"Обеды","limit":100}`))
 			if err != nil {
@@ -128,13 +128,13 @@ func TestTransactionsResponse(t *testing.T) {
 			assert.Equal(t, tc.wantStatus, resp.StatusCode)
 
 			if tc.wantError != nil {
-				if !assert.Equal(t, 0, len(internal.ListTransactions())) {
+				if !assert.Equal(t, 0, len(ledger.ListTransactions())) {
 					return
 				}
 				var input CreateTransactionRequest
 				gotErr := json.NewDecoder(strings.NewReader(tc.body)).Decode(&input)
 				if gotErr == nil {
-					gotErr = internal.AddTransaction(input.ToTransaction())
+					gotErr = ledger.AddTransaction(input.ToTransaction())
 				}
 				if !errors.Is(gotErr, tc.wantError) {
 					t.Errorf("got error %v, want %v", gotErr, tc.wantError)

@@ -1,6 +1,6 @@
 package API
 
-import "Ledger/internal"
+import ledger "Ledger"
 
 type CreateTransactionRequest struct {
 	Amount      float64 `json:"amount"`
@@ -27,12 +27,12 @@ type BudgetResponse struct {
 	Limit    float64 `json:"limit"`
 }
 
-func (r CreateTransactionRequest) ToTransaction() internal.Transaction {
-	return internal.NewTransaction(r.Amount, r.Category, r.Description, r.Date)
+func (r CreateTransactionRequest) ToTransaction() ledger.Transaction {
+	return ledger.NewTransaction(r.Amount, r.Category, r.Description, r.Date)
 }
 
 // домен -> DTO
-func NewTransactionResponse(t internal.Transaction) TransactionResponse {
+func NewTransactionResponse(t ledger.Transaction) TransactionResponse {
 	return TransactionResponse{
 		ID:          t.Id(),
 		Amount:      t.Amount(),
@@ -43,7 +43,7 @@ func NewTransactionResponse(t internal.Transaction) TransactionResponse {
 }
 
 // срез доменных моделей -> срез DTO
-func NewTransactionResponses(ts []internal.Transaction) []TransactionResponse {
+func NewTransactionResponses(ts []ledger.Transaction) []TransactionResponse {
 	res := make([]TransactionResponse, 0, len(ts))
 	for _, t := range ts {
 		res = append(res, NewTransactionResponse(t))
@@ -51,11 +51,11 @@ func NewTransactionResponses(ts []internal.Transaction) []TransactionResponse {
 	return res
 }
 
-func (r CreateBudgetRequest) ToBudget() internal.Budget {
-	return internal.NewBudget(r.Category, r.Limit)
+func (r CreateBudgetRequest) ToBudget() ledger.Budget {
+	return ledger.NewBudget(r.Category, r.Limit)
 }
 
-func NewBudgetResponse(t internal.Budget) BudgetResponse {
+func NewBudgetResponse(t ledger.Budget) BudgetResponse {
 	return BudgetResponse{
 		Category: t.Category(),
 		Limit:    t.Limit(),
