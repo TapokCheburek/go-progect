@@ -38,21 +38,17 @@ func createTransaction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tx := req.ToTransaction()
-	if err := tx.Validate(); err != nil {
+	if err := tx.Save(); err != nil {
 		if errors.Is(err, ledger.ErrNegativeAmount) {
 			http.Error(w, "invalid amount", http.StatusBadRequest)
 		} else if errors.Is(err, ledger.ErrNullCategory) {
 			http.Error(w, "invalid category", http.StatusBadRequest)
-		} else {
-			http.Error(w, "invalid transaction", http.StatusInternalServerError)
-		}
-		return
-	}
-	if err := ledger.AddTransaction(tx); err != nil {
-		if errors.Is(err, ledger.ErrBudget) {
+		} else if errors.Is(err, ledger.ErrInvalidDate) {
+			http.Error(w, "invalid date", http.StatusBadRequest)
+		} else if errors.Is(err, ledger.ErrBudget) {
 			http.Error(w, "budget exceeded", http.StatusConflict)
 		} else {
-			http.Error(w, "invalid transaction", http.StatusInternalServerError)
+			http.Error(w, "failed to save transaction", http.StatusInternalServerError)
 		}
 		return
 	}
@@ -63,9 +59,14 @@ func createTransaction(w http.ResponseWriter, r *http.Request) {
 }
 
 func listTransactions(w http.ResponseWriter, r *http.Request) {
+	transactions, err := ledger.ListTransactions()
+	if err != nil {
+		http.Error(w, "failed to list transactions", http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(NewTransactionResponses(ledger.ListTransactions()))
+	json.NewEncoder(w).Encode(NewTransactionResponses(transactions))
 }
 
 func updateTransaction(w http.ResponseWriter, r *http.Request) { notImplemented(w, r) }
@@ -77,12 +78,16 @@ func getTransaction(w http.ResponseWriter, r *http.Request) {
 }
 
 func listBudgets(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	budgets := ledger.ListBudgets()
-	response := make(map[string]BudgetResponse, len(budgets))
-	for category, budget := range budgets {
-		response[category] = NewBudgetResponse(budget)
+	budgets, err := ledger.ListBudgets()
+	if err != nil {
+		http.Error(w, "failed to list budgets", http.StatusInternalServerError)
+		return
 	}
+	response := make(map[string]BudgetResponse, len(budgets))
+	for _, budget := range budgets {
+		response[budget.Category()] = NewBudgetResponse(budget)
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(response)
 }
@@ -94,15 +99,16 @@ func createBudgetRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	budget := req.ToBudget()
-	if err := budget.Validate(); err != nil {
-		if errors.Is(err, ledger.ErrNegativeAmount) {
-			http.Error(w, "invalid amount", http.StatusBadRequest)
+	if err := ledger.SetBudget(budget); err != nil {
+		if errors.Is(err, ledger.ErrNegativeLimit) {
+			http.Error(w, "invalid limit", http.StatusBadRequest)
 		} else if errors.Is(err, ledger.ErrNullCategory) {
 			http.Error(w, "invalid category", http.StatusBadRequest)
+		} else {
+			http.Error(w, "failed to save budget", http.StatusInternalServerError)
 		}
 		return
 	}
-	ledger.SetBudget(budget)
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusCreated)
 	json.NewEncoder(w).Encode(NewBudgetResponse(budget))

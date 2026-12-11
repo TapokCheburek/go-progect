@@ -1,12 +1,10 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
-	"os"
 	"time"
 
 	"Gateway/internal/API"
@@ -26,21 +24,10 @@ func main() {
 }
 
 func run() error {
-	conn, err := ledger.OpenDatabase()
-	if err != nil {
+	if _, err := ledger.OpenDatabase(); err != nil {
 		return fmt.Errorf("Ledger: %w", err)
 	}
-	defer conn.Close()
-
-	const budgetsPath = "../Ledger/budgets.json"
-	data, err := os.ReadFile(budgetsPath)
-	if err != nil {
-		return fmt.Errorf("read budgets: %w", err)
-	}
-	if err := ledger.LoadBudgets(bytes.NewReader(data)); err != nil {
-		return fmt.Errorf("load budgets from %s: %w", budgetsPath, err)
-	}
-	ledger.SetBudget(ledger.NewBudget("Переводы", 2000))
+	defer ledger.Reset()
 
 	root := http.NewServeMux()
 	root.HandleFunc("/ping", getPing)

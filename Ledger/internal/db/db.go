@@ -17,6 +17,10 @@ func Open() (*sql.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("открытие PostgreSQL: %w", err)
 	}
+
+	conn.SetMaxOpenConns(10)
+	conn.SetMaxIdleConns(5)
+
 	if err := conn.Ping(); err != nil {
 		conn.Close()
 		var configErr *pgconn.ParseConfigError

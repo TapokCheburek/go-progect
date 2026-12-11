@@ -2,6 +2,7 @@ package ledger_test
 
 import (
 	ledger "Ledger"
+	"Ledger/ledgertest"
 	"errors"
 	"testing"
 )
@@ -105,13 +106,21 @@ func TestAddTransaction(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			ledger.Reset()
-			ledger.SetBudget(budget)
+			ledgertest.Open(t)
+			if err := ledger.SetBudget(budget); err != nil {
+				t.Errorf("set budget: %v", err)
+				return
+			}
 
 			transaction := ledger.NewTransaction(tc.inputValue.Amount, tc.inputValue.Category, tc.inputValue.Description, tc.inputValue.Date)
 
 			got := ledger.AddTransaction(transaction)
-			gotT := len(ledger.ListTransactions())
+			transactions, err := ledger.ListTransactions()
+			if err != nil {
+				t.Errorf("list transactions: %v", err)
+				return
+			}
+			gotT := len(transactions)
 
 			if gotT != tc.countT {
 				t.Errorf("count transactions: %v, got: %v", tc.countT, gotT)
