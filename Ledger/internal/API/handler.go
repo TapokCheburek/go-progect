@@ -1,6 +1,7 @@
-package internal
+package API
 
 import (
+	"Ledger/internal"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -38,32 +39,33 @@ func createTransaction(w http.ResponseWriter, r *http.Request) {
 	}
 	tx := req.ToTransaction()
 	if err := tx.Validate(); err != nil {
-		if errors.Is(err, errNegativeAmount) {
+		if errors.Is(err, internal.ErrNegativeAmount) {
 			http.Error(w, "invalid amount", http.StatusBadRequest)
-		} else if errors.Is(err, errNullCategory) {
+		} else if errors.Is(err, internal.ErrNullCategory) {
 			http.Error(w, "invalid category", http.StatusBadRequest)
 		} else {
 			http.Error(w, "invalid transaction", http.StatusInternalServerError)
 		}
 		return
 	}
-	if err := AddTransaction(tx); err != nil {
-		if errors.Is(err, errBudget) {
+	if err := internal.AddTransaction(tx); err != nil {
+		if errors.Is(err, internal.ErrBudget) {
 			http.Error(w, "budget exceeded", http.StatusConflict)
+		} else {
+			http.Error(w, "invalid transaction", http.StatusInternalServerError)
 		}
-		http.Error(w, "invalid transaction", http.StatusInternalServerError)
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusCreated)
 	json.NewEncoder(w).Encode(NewTransactionResponse(tx))
 }
 
 func listTransactions(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(NewTransactionResponses(ListTransactions()))
+	json.NewEncoder(w).Encode(NewTransactionResponses(internal.ListTransactions()))
 }
 
 func updateTransaction(w http.ResponseWriter, r *http.Request) { notImplemented(w, r) }
@@ -75,9 +77,14 @@ func getTransaction(w http.ResponseWriter, r *http.Request) {
 }
 
 func listBudgets(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	budgets := internal.ListBudgets()
+	response := make(map[string]BudgetResponse, len(budgets))
+	for category, budget := range budgets {
+		response[category] = NewBudgetResponse(budget)
+	}
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(ListBudgets())
+	json.NewEncoder(w).Encode(response)
 }
 
 func createBudgetRequest(w http.ResponseWriter, r *http.Request) {
@@ -88,15 +95,15 @@ func createBudgetRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	budget := req.ToBudget()
 	if err := budget.Validate(); err != nil {
-		if errors.Is(err, errNegativeAmount) {
+		if errors.Is(err, internal.ErrNegativeAmount) {
 			http.Error(w, "invalid amount", http.StatusBadRequest)
-		} else if errors.Is(err, errNullCategory) {
+		} else if errors.Is(err, internal.ErrNullCategory) {
 			http.Error(w, "invalid category", http.StatusBadRequest)
 		}
 		return
 	}
-	SetBudget(budget)
-	w.Header().Set("Content-Type", "application/json")
+	internal.SetBudget(budget)
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusCreated)
 	json.NewEncoder(w).Encode(NewBudgetResponse(budget))
 }

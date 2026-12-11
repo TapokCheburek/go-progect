@@ -14,11 +14,19 @@ func NewBudget(category string, limit float64) Budget {
 	return Budget{category, limit}
 }
 
+func (b Budget) Category() string {
+	return b.category
+}
+
+func (b Budget) Limit() float64 {
+	return b.limit
+}
+
 func (b Budget) Validate() error {
 	if b.limit <= 0 {
-		return errNegativeAmount
+		return ErrNegativeLimit
 	} else if b.category == "" {
-		return errNullCategory
+		return ErrNullCategory
 	}
 	return nil
 }
@@ -43,7 +51,7 @@ func LoadBudgets(r io.Reader) error {
 	}
 
 	if err := json.NewDecoder(r).Decode(&items); err != nil {
-		return errReadJSON
+		return ErrReadJSON
 	}
 
 	for _, it := range items {

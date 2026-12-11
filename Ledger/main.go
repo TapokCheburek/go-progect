@@ -1,7 +1,8 @@
 package main
 
 import (
-	"Ladger/internal"
+	"Ledger/internal"
+	"Ledger/internal/API"
 	"bufio"
 	"fmt"
 	"log"
@@ -25,7 +26,6 @@ func main() {
 	fmt.Println(internal.ListBudgets())
 
 	internal.SetBudget(internal.NewBudget("Переводы", 2000))
-	internal.SetBudget(internal.NewBudget("Транспорт", -5000))
 
 	//fmt.Println("Добавление транзакции не превышающей лимит")
 	//tx := internal.NewTransaction(1200, "Переводы", "Какое-то описание", "11.09.2034")
@@ -56,7 +56,7 @@ func main() {
 	//}
 
 	root := http.NewServeMux()
-	root.Handle("/api/", http.StripPrefix("/api", internal.NewAPIRouter()))
+	root.Handle("/api/", http.StripPrefix("/api", API.NewAPIRouter()))
 
 	srv := &http.Server{
 		Addr:         ":8080",
