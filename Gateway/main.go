@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -19,13 +20,25 @@ func getPing(w http.ResponseWriter, r *http.Request) {
 }
 
 func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
+	conn, err := ledger.OpenDatabase()
+	if err != nil {
+		return fmt.Errorf("Ledger: %w", err)
+	}
+	defer conn.Close()
+
 	const budgetsPath = "../Ledger/budgets.json"
 	data, err := os.ReadFile(budgetsPath)
 	if err != nil {
-		log.Fatalf("read budgets: %v", err)
+		return fmt.Errorf("read budgets: %w", err)
 	}
 	if err := ledger.LoadBudgets(bytes.NewReader(data)); err != nil {
-		log.Fatalf("load budgets from %s: %v", budgetsPath, err)
+		return fmt.Errorf("load budgets from %s: %w", budgetsPath, err)
 	}
 	ledger.SetBudget(ledger.NewBudget("Переводы", 2000))
 
@@ -40,5 +53,5 @@ func main() {
 		WriteTimeout: 10 * time.Second,
 	}
 	log.Printf("Gateway listening on %s", server.Addr)
-	log.Fatal(server.ListenAndServe())
+	return server.ListenAndServe()
 }
