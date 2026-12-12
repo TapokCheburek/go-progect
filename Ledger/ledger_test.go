@@ -7,17 +7,8 @@ import (
 	"testing"
 )
 
-type inputT struct {
-	Amount      float64
-	Category    string
-	Description string
-	Date        string
-}
-
-type inputB struct {
-	Category string
-	Limit    float64
-}
+type inputT = ledger.Transaction
+type inputB = ledger.Budget
 
 // Сценарий: валидная транзакция,нулевая или отрицательная сумма, пустая категория
 func TestValidateTransaction(t *testing.T) {
@@ -44,9 +35,7 @@ func TestValidateTransaction(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			transaction := ledger.NewTransaction(tc.inputValue.Amount, tc.inputValue.Category, tc.inputValue.Description, tc.inputValue.Date)
-
-			got := transaction.Validate()
+			got := tc.inputValue.Validate()
 			if !errors.Is(got, tc.want) {
 				t.Errorf("want Err: %v, got: %v", tc.want, got)
 			}
@@ -77,9 +66,7 @@ func TestValidateBudhet(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			budget := ledger.NewBudget(tc.inputValue.Category, tc.inputValue.Limit)
-
-			got := budget.Validate()
+			got := tc.inputValue.Validate()
 			if !errors.Is(got, tc.want) {
 				t.Errorf("want Err: %v, got: %v", tc.want, got)
 			}
@@ -102,20 +89,18 @@ func TestAddTransaction(t *testing.T) {
 		{name: "add_board", inputValue: inputT{Amount: 5000.0, Category: "Еда"},
 			wantErr: nil, countT: 1},
 	}
-	budget := ledger.NewBudget("Еда", 5000)
+	budget := ledger.Budget{Category: "Еда", Limit: 5000}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			ledgertest.Open(t)
-			if err := ledger.SetBudget(budget); err != nil {
+			svc := ledgertest.Open(t)
+			if err := svc.SetBudget(t.Context(), budget); err != nil {
 				t.Errorf("set budget: %v", err)
 				return
 			}
 
-			transaction := ledger.NewTransaction(tc.inputValue.Amount, tc.inputValue.Category, tc.inputValue.Description, tc.inputValue.Date)
-
-			got := ledger.AddTransaction(transaction)
-			transactions, err := ledger.ListTransactions()
+			_, got := svc.AddTransaction(t.Context(), tc.inputValue)
+			transactions, err := svc.ListTransactions(t.Context())
 			if err != nil {
 				t.Errorf("list transactions: %v", err)
 				return

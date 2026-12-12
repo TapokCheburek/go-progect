@@ -6,19 +6,21 @@ import (
 	"testing"
 
 	ledger "Ledger"
+	"Ledger/internal/app"
 )
 
-func Open(t testing.TB) {
+func Open(t testing.TB) ledger.Service {
 	t.Helper()
 	// У каждого теста свои ключи, в том числе при одновременном запуске двух модулей.
 	t.Setenv("REDIS_KEY_PREFIX", "test:"+rand.Text()+":")
 	// Если PostgreSQL переподключится, запросы не попадут в рабочие таблицы.
 	t.Setenv("PGOPTIONS", "-c search_path=pg_temp")
-	conn, err := ledger.OpenDatabase()
+	instance, err := app.Open(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(ledger.Reset)
+	t.Cleanup(instance.Reset)
+	conn := instance.DB
 	conn.SetMaxOpenConns(1)
 
 	// У временных таблиц собственные счётчики ID, независимые от SERIAL в public.
@@ -31,4 +33,5 @@ func Open(t testing.TB) {
 	if err != nil {
 		t.Fatalf("подготовка временных таблиц PostgreSQL: %v", err)
 	}
+	return instance
 }

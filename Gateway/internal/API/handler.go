@@ -1,25 +1,31 @@
 package API
 
 import (
-	ledger "Ledger"
 	"encoding/json"
 	"errors"
 	"net/http"
+
+	ledger "Ledger"
 )
 
-func NewAPIRouter() http.Handler {
+type handler struct {
+	service ledger.Service
+}
+
+func NewAPIRouter(svc ledger.Service) http.Handler {
+	h := handler{service: svc}
 	api := http.NewServeMux()
 
 	// транзакции
-	api.HandleFunc("POST /transactions", createTransaction)
-	api.HandleFunc("GET /transactions", listTransactions)
+	api.HandleFunc("POST /transactions", h.createTransaction)
+	api.HandleFunc("GET /transactions", h.listTransactions)
 	//api.HandleFunc("GET /transactions/{id}", getTransaction)
 	//api.HandleFunc("PUT /transactions/{id}", updateTransaction)
 	//api.HandleFunc("DELETE /transactions/{id}", deleteTransaction)
 
 	// бюджеты
-	api.HandleFunc("GET /budgets", listBudgets)
-	api.HandleFunc("POST /budgets", createBudgetRequest)
+	api.HandleFunc("GET /budgets", h.listBudgets)
+	api.HandleFunc("POST /budgets", h.createBudgetRequest)
 	//api.HandleFunc("GET /budgets/{id}", getBudget)
 	//api.HandleFunc("PUT /budgets/{id}", updateBudget)
 	//api.HandleFunc("DELETE /budgets/{id}", deleteBudget)
@@ -31,14 +37,14 @@ func notImplemented(w http.ResponseWriter, _ *http.Request) {
 	http.Error(w, "not implemented", http.StatusNotImplemented)
 }
 
-func createTransaction(w http.ResponseWriter, r *http.Request) {
+func (h handler) createTransaction(w http.ResponseWriter, r *http.Request) {
 	var req CreateTransactionRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid json", http.StatusBadRequest)
 		return
 	}
-	tx := req.ToTransaction()
-	if err := tx.Save(); err != nil {
+	tx, err := h.service.AddTransaction(r.Context(), req.ToTransaction())
+	if err != nil {
 		if errors.Is(err, ledger.ErrNegativeAmount) {
 			http.Error(w, "invalid amount", http.StatusBadRequest)
 		} else if errors.Is(err, ledger.ErrNullCategory) {
@@ -58,8 +64,8 @@ func createTransaction(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(NewTransactionResponse(tx))
 }
 
-func listTransactions(w http.ResponseWriter, r *http.Request) {
-	transactions, err := ledger.ListTransactions()
+func (h handler) listTransactions(w http.ResponseWriter, r *http.Request) {
+	transactions, err := h.service.ListTransactions(r.Context())
 	if err != nil {
 		http.Error(w, "failed to list transactions", http.StatusInternalServerError)
 		return
@@ -77,29 +83,29 @@ func getTransaction(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte("transaction " + id))
 }
 
-func listBudgets(w http.ResponseWriter, r *http.Request) {
-	budgets, err := ledger.ListBudgets()
+func (h handler) listBudgets(w http.ResponseWriter, r *http.Request) {
+	budgets, err := h.service.ListBudgets(r.Context())
 	if err != nil {
 		http.Error(w, "failed to list budgets", http.StatusInternalServerError)
 		return
 	}
 	response := make(map[string]BudgetResponse, len(budgets))
 	for _, budget := range budgets {
-		response[budget.Category()] = NewBudgetResponse(budget)
+		response[budget.Category] = NewBudgetResponse(budget)
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(response)
 }
 
-func createBudgetRequest(w http.ResponseWriter, r *http.Request) {
+func (h handler) createBudgetRequest(w http.ResponseWriter, r *http.Request) {
 	var req CreateBudgetRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid json", http.StatusBadRequest)
 		return
 	}
 	budget := req.ToBudget()
-	if err := ledger.SetBudget(budget); err != nil {
+	if err := h.service.SetBudget(r.Context(), budget); err != nil {
 		if errors.Is(err, ledger.ErrNegativeLimit) {
 			http.Error(w, "invalid limit", http.StatusBadRequest)
 		} else if errors.Is(err, ledger.ErrNullCategory) {

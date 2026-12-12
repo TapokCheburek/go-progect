@@ -28,17 +28,22 @@ type BudgetResponse struct {
 }
 
 func (r CreateTransactionRequest) ToTransaction() ledger.Transaction {
-	return ledger.NewTransaction(r.Amount, r.Category, r.Description, r.Date)
+	return ledger.Transaction{
+		Amount:      r.Amount,
+		Category:    r.Category,
+		Description: r.Description,
+		Date:        r.Date,
+	}
 }
 
 // домен -> DTO
 func NewTransactionResponse(t ledger.Transaction) TransactionResponse {
 	return TransactionResponse{
-		ID:          t.Id(),
-		Amount:      t.Amount(),
-		Category:    t.Category(),
-		Description: t.Description(),
-		Date:        t.Date(),
+		ID:          t.ID,
+		Amount:      t.Amount,
+		Category:    t.Category,
+		Description: t.Description,
+		Date:        t.Date,
 	}
 }
 
@@ -52,12 +57,12 @@ func NewTransactionResponses(ts []ledger.Transaction) []TransactionResponse {
 }
 
 func (r CreateBudgetRequest) ToBudget() ledger.Budget {
-	return ledger.NewBudget(r.Category, r.Limit)
+	return ledger.Budget{Category: r.Category, Limit: r.Limit}
 }
 
 func NewBudgetResponse(t ledger.Budget) BudgetResponse {
 	return BudgetResponse{
-		Category: t.Category(),
-		Limit:    t.Limit(),
+		Category: t.Category,
+		Limit:    t.Limit,
 	}
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -24,14 +25,15 @@ func main() {
 }
 
 func run() error {
-	if _, err := ledger.OpenDatabase(); err != nil {
+	svc, closeFn, err := ledger.NewService(context.Background())
+	if err != nil {
 		return fmt.Errorf("Ledger: %w", err)
 	}
-	defer ledger.Reset()
+	defer closeFn()
 
 	root := http.NewServeMux()
 	root.HandleFunc("/ping", getPing)
-	root.Handle("/api/", http.StripPrefix("/api", API.NewAPIRouter()))
+	root.Handle("/api/", http.StripPrefix("/api", API.NewAPIRouter(svc)))
 
 	server := &http.Server{
 		Addr:         ":8080",

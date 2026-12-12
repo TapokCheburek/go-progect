@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -12,7 +13,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
-func Open() (*sql.DB, error) {
+func Open(ctx context.Context) (*sql.DB, error) {
 	conn, err := sql.Open("pgx", dsn())
 	if err != nil {
 		return nil, fmt.Errorf("открытие PostgreSQL: %w", err)
@@ -21,7 +22,7 @@ func Open() (*sql.DB, error) {
 	conn.SetMaxOpenConns(10)
 	conn.SetMaxIdleConns(5)
 
-	if err := conn.Ping(); err != nil {
+	if err := conn.PingContext(ctx); err != nil {
 		conn.Close()
 		var configErr *pgconn.ParseConfigError
 		if errors.As(err, &configErr) {

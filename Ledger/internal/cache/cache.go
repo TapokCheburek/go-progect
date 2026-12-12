@@ -6,15 +6,17 @@ import (
 	"log"
 	"os"
 	"strconv"
-	"sync/atomic"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 )
 
-var client atomic.Pointer[redis.Client]
+type Client struct {
+	redis  *redis.Client
+	prefix string
+}
 
-func Open() {
+func Open(ctx context.Context) *Client {
 	addr := os.Getenv("REDIS_ADDR")
 	if addr == "" {
 		addr = "localhost:6379"
@@ -23,9 +25,8 @@ func Open() {
 	if value := os.Getenv("REDIS_DB"); value != "" {
 		n, err := strconv.Atoi(value)
 		if err != nil || n < 0 {
-			Close()
 			log.Print("Ledger: некорректный REDIS_DB, кеш отключён")
-			return
+			return nil
 		}
 		db = n
 	}
@@ -41,38 +42,30 @@ func Open() {
 		DialerRetries:         1,
 		MaxRetries:            -1,
 	})
-	if previous := client.Swap(c); previous != nil {
-		previous.Close()
-	}
-	if err := c.Ping(context.Background()).Err(); err != nil {
+	if err := c.Ping(ctx).Err(); err != nil {
 		log.Printf("Ledger: Redis недоступен, используем PostgreSQL: %v", err)
-		return
+	} else {
+		log.Printf("Ledger: подключение к Redis установлено (%s, DB %d)", addr, db)
 	}
-	log.Printf("Ledger: подключение к Redis установлено (%s, DB %d)", addr, db)
+	return &Client{redis: c, prefix: os.Getenv("REDIS_KEY_PREFIX")}
 }
 
-func Close() {
-	if c := client.Swap(nil); c != nil {
-		c.Close()
+func (c *Client) Close() {
+	if c != nil {
+		c.redis.Close()
 	}
-}
-
-func cacheKey(key string) string {
-	return os.Getenv("REDIS_KEY_PREFIX") + key
 }
 
 // Get считает отсутствие ключа, сбой Redis и повреждённый JSON промахом кеша.
-func Get(ctx context.Context, key string, dest any) bool {
-	c := client.Load()
+func (c *Client) Get(ctx context.Context, key string, dest any) bool {
 	if c == nil {
 		return false
 	}
-	data, err := c.Get(ctx, cacheKey(key)).Bytes()
+	data, err := c.redis.Get(ctx, c.prefix+key).Bytes()
 	return err == nil && json.Unmarshal(data, dest) == nil
 }
 
-func Set(ctx context.Context, key string, value any, ttl time.Duration) {
-	c := client.Load()
+func (c *Client) Set(ctx context.Context, key string, value any, ttl time.Duration) {
 	if c == nil {
 		return
 	}
@@ -80,15 +73,16 @@ func Set(ctx context.Context, key string, value any, ttl time.Duration) {
 	if err != nil {
 		return
 	}
-	if err := c.Set(ctx, cacheKey(key), data, ttl).Err(); err != nil {
+	if err := c.redis.Set(ctx, c.prefix+key, data, ttl).Err(); err != nil {
 		log.Printf("Ledger: не удалось записать кеш Redis: %v", err)
 	}
 }
 
-func Delete(ctx context.Context, key string) {
-	if c := client.Load(); c != nil {
-		if err := c.Del(ctx, cacheKey(key)).Err(); err != nil {
-			log.Printf("Ledger: не удалось сбросить кеш Redis: %v", err)
-		}
+func (c *Client) Delete(ctx context.Context, key string) {
+	if c == nil {
+		return
+	}
+	if err := c.redis.Del(ctx, c.prefix+key).Err(); err != nil {
+		log.Printf("Ledger: не удалось сбросить кеш Redis: %v", err)
 	}
 }
