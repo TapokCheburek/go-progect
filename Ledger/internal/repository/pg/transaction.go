@@ -56,27 +56,30 @@ func (r TransactionRepository) SumByCategory(ctx context.Context, category strin
 	return total, err
 }
 
-func (r TransactionRepository) SummaryByCategory(ctx context.Context, from, to string) (map[string]float64, error) {
+func (r TransactionRepository) Categories(ctx context.Context, from, to string) ([]string, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT category, SUM(amount)
-		FROM expenses WHERE date BETWEEN $1 AND $2
-		GROUP BY category`, from, to)
+		SELECT DISTINCT category FROM expenses
+		WHERE date BETWEEN $1 AND $2`, from, to)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	summary := make(map[string]float64)
+	var categories []string
 	for rows.Next() {
 		var category string
-		var amount float64
-		if err := rows.Scan(&category, &amount); err != nil {
+		if err := rows.Scan(&category); err != nil {
 			return nil, err
 		}
-		summary[category] = amount
+		categories = append(categories, category)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return summary, nil
+	return categories, rows.Err()
+}
+
+func (r TransactionRepository) SumForPeriod(ctx context.Context, category, from, to string) (float64, error) {
+	var sum float64
+	err := r.db.QueryRowContext(ctx, `
+		SELECT COALESCE(SUM(amount), 0) FROM expenses
+		WHERE category = $1 AND date BETWEEN $2 AND $3`, category, from, to).Scan(&sum)
+	return sum, err
 }

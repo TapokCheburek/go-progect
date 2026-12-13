@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"errors"
+	"log"
+	"sync"
 	"time"
 
 	"Ledger/internal/domain"
@@ -92,5 +94,68 @@ func (s *Ledger) GetReportSummary(ctx context.Context, from, to string) (map[str
 	if from > to {
 		return nil, errors.New("начало отчётного периода позже окончания")
 	}
-	return s.repos.Transactions().SummaryByCategory(ctx, from, to)
+
+	ctx, cancel := context.WithCancelCause(ctx)
+	heartbeatDone := make(chan struct{})
+	go reportHeartbeat(ctx, heartbeatDone)
+	defer func() {
+		cause := context.Cause(ctx)
+		cancel(nil)
+		<-heartbeatDone
+		if errors.Is(cause, context.DeadlineExceeded) || errors.Is(cause, context.Canceled) {
+			log.Printf("Расчёт отчёта прерван по ctx.Done() (%v), тикер остановлен", cause)
+		}
+	}()
+
+	expenses := s.repos.Transactions()
+	categories, err := expenses.Categories(ctx, from, to)
+	if err != nil {
+		return nil, err
+	}
+
+	sums := make([]float64, len(categories))
+	var wg sync.WaitGroup
+	for i, category := range categories {
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Go(func() {
+			if ctx.Err() != nil {
+				return
+			}
+			sum, err := expenses.SumForPeriod(ctx, category, from, to)
+			if err != nil {
+				cancel(err)
+				return
+			}
+			sums[i] = sum
+		})
+	}
+	wg.Wait()
+	if err := context.Cause(ctx); err != nil {
+		return nil, err
+	}
+
+	summary := make(map[string]float64, len(categories))
+	for i, category := range categories {
+		summary[category] = sums[i]
+	}
+	return summary, nil
+}
+
+func reportHeartbeat(ctx context.Context, done chan<- struct{}) {
+	defer close(done)
+	ticker := time.NewTicker(400 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if ctx.Err() == nil {
+				log.Print("Идёт расчёт отчёта")
+			}
+		}
+	}
 }

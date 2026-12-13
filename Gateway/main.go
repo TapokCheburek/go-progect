@@ -37,7 +37,7 @@ func run() error {
 
 	server := &http.Server{
 		Addr:         ":8080",
-		Handler:      middleware.Logging(root),
+		Handler:      middleware.Logging(middleware.Timeout(root)),
 		ReadTimeout:  5 * time.Second,
 		WriteTimeout: 10 * time.Second,
 	}

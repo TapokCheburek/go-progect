@@ -15,7 +15,8 @@ type TransactionRepository interface {
 	List(ctx context.Context) ([]Transaction, error)
 	// SumByCategory учитывает и переданную сумму будущего расхода.
 	SumByCategory(ctx context.Context, category string, additionalAmount float64) (float64, error)
-	SummaryByCategory(ctx context.Context, from, to string) (map[string]float64, error)
+	Categories(ctx context.Context, from, to string) ([]string, error)
+	SumForPeriod(ctx context.Context, category, from, to string) (float64, error)
 }
 
 // InTransaction передаёт оба репозитория в рамках одной транзакции.

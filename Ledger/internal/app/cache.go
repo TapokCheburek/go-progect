@@ -45,16 +45,22 @@ func (a *App) LoadBudgets(ctx context.Context, r io.Reader) error {
 }
 
 func (a *App) GetReportSummary(ctx context.Context, from, to time.Time) (map[string]float64, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	start, end := from.Format(time.DateOnly), to.Format(time.DateOnly)
 	key := "report:summary:" + start + ":" + end
 	var summary map[string]float64
-	if a.cache.Get(ctx, key, &summary) && summary != nil {
-		return summary, nil
+	if !a.cache.Get(ctx, key, &summary) || summary == nil {
+		var err error
+		summary, err = a.Ledger.GetReportSummary(ctx, start, end)
+		if err != nil {
+			return nil, err
+		}
+		a.cache.Set(ctx, key, summary, 30*time.Second)
 	}
-	summary, err := a.Ledger.GetReportSummary(ctx, start, end)
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	a.cache.Set(ctx, key, summary, 30*time.Second)
 	return summary, nil
 }

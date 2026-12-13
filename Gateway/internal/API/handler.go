@@ -1,10 +1,13 @@
 package API
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
+	"Gateway/internal/middleware"
 	ledger "Ledger"
 )
 
@@ -30,7 +33,37 @@ func NewAPIRouter(svc ledger.Service) http.Handler {
 	//api.HandleFunc("PUT /budgets/{id}", updateBudget)
 	//api.HandleFunc("DELETE /budgets/{id}", deleteBudget)
 
+	api.HandleFunc("GET /reports/summary", h.reportSummary)
 	return api
+}
+
+func (h handler) reportSummary(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	query := r.URL.Query()
+	from, fromErr := time.Parse(time.DateOnly, query.Get("from"))
+	to, toErr := time.Parse(time.DateOnly, query.Get("to"))
+	if fromErr != nil || toErr != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "from and to must be dates in YYYY-MM-DD format"})
+		return
+	}
+	if from.After(to) {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "from must not be after to"})
+		return
+	}
+
+	summary, err := h.service.GetReportSummary(r.Context(), from, to)
+	if r.Context().Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		middleware.WriteTimeout(w)
+		return
+	}
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(map[string]string{"error": "failed to get report summary"})
+		return
+	}
+	json.NewEncoder(w).Encode(summary)
 }
 
 func notImplemented(w http.ResponseWriter, _ *http.Request) {
