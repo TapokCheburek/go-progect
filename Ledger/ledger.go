@@ -12,6 +12,8 @@ import (
 
 type Budget = domain.Budget
 type Transaction = domain.Transaction
+type ImportResult = service.ImportResult
+type ImportSummary = service.ImportSummary
 
 type Service interface {
 	service.Service

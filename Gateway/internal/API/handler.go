@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
+	"strconv"
 	"time"
 
 	"Gateway/internal/middleware"
@@ -21,6 +23,7 @@ func NewAPIRouter(svc ledger.Service) http.Handler {
 
 	// транзакции
 	api.HandleFunc("POST /transactions", h.createTransaction)
+	api.HandleFunc("POST /transactions/bulk", h.importTransactions)
 	api.HandleFunc("GET /transactions", h.listTransactions)
 	//api.HandleFunc("GET /transactions/{id}", getTransaction)
 	//api.HandleFunc("PUT /transactions/{id}", updateTransaction)
@@ -95,6 +98,45 @@ func (h handler) createTransaction(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusCreated)
 	json.NewEncoder(w).Encode(NewTransactionResponse(tx))
+}
+
+func (h handler) importTransactions(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	var workers int
+	query := r.URL.Query()
+	if query.Has("workers") {
+		var err error
+		workers, err = strconv.Atoi(query.Get("workers"))
+		if err != nil || workers <= 0 {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]string{"error": "workers must be a positive integer"})
+			return
+		}
+	}
+
+	var requests []CreateTransactionRequest
+	decoder := json.NewDecoder(r.Body)
+	if decoder.Decode(&requests) != nil || requests == nil || decoder.Decode(&struct{}{}) != io.EOF {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "expected a JSON array of transactions"})
+		return
+	}
+	transactions := make([]ledger.Transaction, len(requests))
+	for i, req := range requests {
+		transactions[i] = req.ToTransaction()
+	}
+
+	results, err := h.service.ImportTransactions(r.Context(), transactions, workers)
+	if r.Context().Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		middleware.WriteTimeout(w)
+		return
+	}
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(map[string]string{"error": "failed to import transactions"})
+		return
+	}
+	json.NewEncoder(w).Encode(NewBulkTransactionResponse(results))
 }
 
 func (h handler) listTransactions(w http.ResponseWriter, r *http.Request) {
