@@ -3,14 +3,21 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"time"
 
 	"Gateway/internal/API"
 	"Gateway/internal/middleware"
-	ledger "Ledger"
+	pb "Gateway/ledger/v1"
+
+	"github.com/joho/godotenv"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/connectivity"
+	"google.golang.org/grpc/credentials/insecure"
 )
 
 func getPing(w http.ResponseWriter, r *http.Request) {
@@ -25,22 +32,74 @@ func main() {
 }
 
 func run() error {
-	svc, closeFn, err := ledger.NewService(context.Background())
-	if err != nil {
-		return fmt.Errorf("Ledger: %w", err)
+	if err := godotenv.Load(); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("Gateway: не удалось загрузить .env: %w", err)
 	}
-	defer closeFn()
+	requestTimeout, err := timeoutFromEnv("REQUEST_TIMEOUT", 2*time.Second)
+	if err != nil {
+		return err
+	}
+	readTimeout, err := timeoutFromEnv("HTTP_READ_TIMEOUT", 5*time.Second)
+	if err != nil {
+		return err
+	}
+	writeTimeout, err := timeoutFromEnv("HTTP_WRITE_TIMEOUT", 10*time.Second)
+	if err != nil {
+		return err
+	}
+
+	addr := os.Getenv("LEDGER_ADDR")
+	if addr == "" {
+		addr = "localhost:50051"
+	}
+	conn, err := grpc.NewClient(addr,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithDisableServiceConfig(), // В Docker не ждём настройки gRPC из DNS TXT.
+	)
+	if err != nil {
+		return fmt.Errorf("Gateway: создание gRPC-клиента Ledger: %w", err)
+	}
+	defer conn.Close()
+	conn.Connect()
+	go logLedgerConnection(conn, addr)
+	client := pb.NewLedgerServiceClient(conn)
 
 	root := http.NewServeMux()
 	root.HandleFunc("/ping", getPing)
-	root.Handle("/api/", http.StripPrefix("/api", API.NewAPIRouter(svc)))
+	root.Handle("/api/", http.StripPrefix("/api", API.NewAPIRouter(client)))
 
 	server := &http.Server{
 		Addr:         ":8080",
-		Handler:      middleware.Logging(middleware.Timeout(root)),
-		ReadTimeout:  5 * time.Second,
-		WriteTimeout: 10 * time.Second,
+		Handler:      middleware.Logging(middleware.Timeout(root, requestTimeout)),
+		ReadTimeout:  readTimeout,
+		WriteTimeout: writeTimeout,
 	}
 	log.Printf("Gateway listening on %s", server.Addr)
 	return server.ListenAndServe()
+}
+
+func timeoutFromEnv(name string, fallback time.Duration) (time.Duration, error) {
+	value := os.Getenv(name)
+	if value == "" {
+		return fallback, nil
+	}
+	timeout, err := time.ParseDuration(value)
+	if err != nil || timeout <= 0 {
+		return 0, fmt.Errorf("Gateway: укажите положительную длительность для %s, например 2s", name)
+	}
+	return timeout, nil
+}
+
+func logLedgerConnection(conn *grpc.ClientConn, addr string) {
+	for {
+		state := conn.GetState()
+		switch state {
+		case connectivity.Ready:
+			log.Printf("Gateway: подключился к Ledger по gRPC (LEDGER_ADDR=%s)", addr)
+			return
+		case connectivity.Shutdown:
+			return
+		}
+		conn.WaitForStateChange(context.Background(), state)
+	}
 }

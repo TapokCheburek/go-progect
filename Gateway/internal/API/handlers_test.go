@@ -1,19 +1,92 @@
 package API
 
 import (
-	ledger "Ledger"
-	"Ledger/ledgertest"
+	"context"
 	"encoding/json"
-	"errors"
-	"github.com/stretchr/testify/assert"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"Gateway/internal/middleware"
+	pb "Gateway/ledger/v1"
+
+	"github.com/stretchr/testify/assert"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/emptypb"
 )
 
-// Cценарий:валидный JSON,в выдаче есть бюджет, невалидный JSON
+type testLedger struct {
+	pb.UnimplementedLedgerServiceServer
+	mu           sync.Mutex
+	budgets      []*pb.Budget
+	transactions []*pb.Transaction
+	addErr       error
+}
+
+func (s *testLedger) SetBudget(_ context.Context, req *pb.CreateBudgetRequest) (*pb.Budget, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	budget := &pb.Budget{Category: req.Category, Limit: req.Limit}
+	s.budgets = append(s.budgets, budget)
+	return budget, nil
+}
+
+func (s *testLedger) ListBudgets(context.Context, *emptypb.Empty) (*pb.ListBudgetsResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return &pb.ListBudgetsResponse{Budgets: s.budgets}, nil
+}
+
+func (s *testLedger) AddTransaction(_ context.Context, req *pb.CreateTransactionRequest) (*pb.Transaction, error) {
+	if s.addErr != nil {
+		return nil, s.addErr
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx := &pb.Transaction{
+		Id: int64(len(s.transactions) + 1), Amount: req.Amount, Category: req.Category,
+		Description: req.Description, Date: req.Date,
+	}
+	s.transactions = append(s.transactions, tx)
+	return tx, nil
+}
+
+func (s *testLedger) ListTransactions(context.Context, *emptypb.Empty) (*pb.ListTransactionsResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return &pb.ListTransactionsResponse{Transactions: s.transactions}, nil
+}
+
+func newTestAPI(t *testing.T, ledger *testLedger) *httptest.Server {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := grpc.NewServer()
+	pb.RegisterLedgerServiceServer(server, ledger)
+	go server.Serve(listener)
+	t.Cleanup(server.Stop)
+
+	conn, err := grpc.NewClient(listener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	router := NewAPIRouter(pb.NewLedgerServiceClient(conn))
+	api := httptest.NewServer(middleware.Timeout(http.StripPrefix("/api", router), 2*time.Second))
+	t.Cleanup(api.Close)
+	return api
+}
+
 func TestNewBudgetResponse(t *testing.T) {
 	cases := []struct {
 		name       string
@@ -29,14 +102,15 @@ func TestNewBudgetResponse(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			svc := ledgertest.Open(t)
-			server := httptest.NewServer(http.StripPrefix("/api", NewAPIRouter(svc)))
-			t.Cleanup(server.Close)
+			server := newTestAPI(t, &testLedger{})
 			if tc.method == http.MethodGet {
-				if err := svc.SetBudget(t.Context(), ledger.Budget{Category: want.Category, Limit: want.Limit}); err != nil {
+				budget, err := server.Client().Post(server.URL+"/api/budgets", "application/json", strings.NewReader(`{"category":"Еда","limit":5000}`))
+				if err != nil {
 					t.Errorf("set budget: %v", err)
 					return
 				}
+				budget.Body.Close()
+				assert.Equal(t, http.StatusCreated, budget.StatusCode)
 			}
 
 			req, err := http.NewRequestWithContext(t.Context(), tc.method, server.URL+"/api/budgets", strings.NewReader(tc.body))
@@ -69,12 +143,6 @@ func TestNewBudgetResponse(t *testing.T) {
 					return
 				}
 				assert.Equal(t, want, got)
-				budgets, err := svc.ListBudgets(t.Context())
-				if err != nil {
-					t.Errorf("list budgets: %v", err)
-					return
-				}
-				assert.Equal(t, []ledger.Budget{{Category: want.Category, Limit: want.Limit}}, budgets)
 			case http.StatusOK:
 				var budgets map[string]BudgetResponse
 				if err := decoder.Decode(&budgets); err != nil {
@@ -87,15 +155,13 @@ func TestNewBudgetResponse(t *testing.T) {
 	}
 }
 
-// Cценарий: POST /api/transactions -> GET /api/transactions,транзакцию, которая превышает бюджет;
-// некорректный JSON
 func TestTransactionsResponse(t *testing.T) {
 	cases := []struct {
 		name       string
 		body       string
 		wantStatus int
 		wantTx     TransactionResponse
-		wantError  error
+		addErr     error
 	}{
 		{
 			name:       "ok",
@@ -103,15 +169,13 @@ func TestTransactionsResponse(t *testing.T) {
 			wantStatus: http.StatusCreated,
 			wantTx:     TransactionResponse{ID: 1, Amount: 75.5, Category: "Обеды", Description: "Суп", Date: "2026-12-10"},
 		},
-		{name: "exceeded", body: `{"amount":101,"category":"Обеды","date":"2026-12-10"}`, wantStatus: http.StatusConflict, wantError: ledger.ErrBudget},
-		{name: "bad_json", body: `{"amount":`, wantStatus: http.StatusBadRequest, wantError: io.ErrUnexpectedEOF},
+		{name: "exceeded", body: `{"amount":101,"category":"Обеды","date":"2026-12-10"}`, wantStatus: http.StatusConflict, addErr: status.Error(codes.FailedPrecondition, "budget exceeded")},
+		{name: "bad_json", body: `{"amount":`, wantStatus: http.StatusBadRequest},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			svc := ledgertest.Open(t)
-			server := httptest.NewServer(http.StripPrefix("/api", NewAPIRouter(svc)))
-			t.Cleanup(server.Close)
+			server := newTestAPI(t, &testLedger{addErr: tc.addErr})
 			client := server.Client()
 			transactionsURL := server.URL + "/api/transactions"
 
@@ -133,38 +197,23 @@ func TestTransactionsResponse(t *testing.T) {
 			defer resp.Body.Close()
 			assert.Equal(t, tc.wantStatus, resp.StatusCode)
 
-			if tc.wantError != nil {
-				transactions, err := svc.ListTransactions(t.Context())
+			wantList := []TransactionResponse{}
+			if tc.wantStatus == http.StatusCreated {
+				var created TransactionResponse
+				if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
+					t.Errorf("decode created transaction: %v", err)
+					return
+				}
+				assert.Equal(t, tc.wantTx, created)
+				wantList = append(wantList, tc.wantTx)
+			} else if tc.addErr != nil {
+				body, err := io.ReadAll(resp.Body)
 				if err != nil {
-					t.Errorf("list transactions: %v", err)
+					t.Errorf("read transaction error: %v", err)
 					return
 				}
-				if !assert.Equal(t, 0, len(transactions)) {
-					return
-				}
-				var input CreateTransactionRequest
-				gotErr := json.NewDecoder(strings.NewReader(tc.body)).Decode(&input)
-				if gotErr == nil {
-					_, gotErr = svc.AddTransaction(t.Context(), input.ToTransaction())
-				}
-				if !errors.Is(gotErr, tc.wantError) {
-					t.Errorf("got error %v, want %v", gotErr, tc.wantError)
-				}
-				return
+				assert.Equal(t, status.Convert(tc.addErr).Message(), strings.TrimSpace(string(body)))
 			}
-
-			body, err := io.ReadAll(resp.Body)
-			if err != nil {
-				t.Errorf("read transaction response: %v", err)
-				return
-			}
-
-			var created TransactionResponse
-			if err := json.Unmarshal(body, &created); err != nil {
-				t.Errorf("decode created transaction: %v", err)
-				return
-			}
-			assert.Equal(t, tc.wantTx, created)
 
 			list, err := client.Get(transactionsURL)
 			if err != nil {
@@ -178,7 +227,7 @@ func TestTransactionsResponse(t *testing.T) {
 				t.Errorf("decode transaction list: %v", err)
 				return
 			}
-			assert.Equal(t, []TransactionResponse{tc.wantTx}, transactions)
+			assert.Equal(t, wantList, transactions)
 		})
 	}
 }

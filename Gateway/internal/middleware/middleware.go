@@ -10,8 +10,6 @@ import (
 	"time"
 )
 
-const requestTimeout = 2 * time.Second
-
 func Logging(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -22,7 +20,7 @@ func Logging(next http.Handler) http.Handler {
 }
 
 // Timeout возвращает 504 при отмене запроса или истечении срока обработки.
-func Timeout(next http.Handler) http.Handler {
+func Timeout(next http.Handler, requestTimeout time.Duration) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
 		defer cancel()

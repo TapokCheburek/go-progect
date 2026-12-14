@@ -1,6 +1,6 @@
 package API
 
-import ledger "Ledger"
+import pb "Gateway/ledger/v1"
 
 type CreateTransactionRequest struct {
 	Amount      float64 `json:"amount"`
@@ -38,8 +38,8 @@ type BudgetResponse struct {
 	Limit    float64 `json:"limit"`
 }
 
-func (r CreateTransactionRequest) ToTransaction() ledger.Transaction {
-	return ledger.Transaction{
+func (r CreateTransactionRequest) ToProto() *pb.CreateTransactionRequest {
+	return &pb.CreateTransactionRequest{
 		Amount:      r.Amount,
 		Category:    r.Category,
 		Description: r.Description,
@@ -47,10 +47,9 @@ func (r CreateTransactionRequest) ToTransaction() ledger.Transaction {
 	}
 }
 
-// домен -> DTO
-func NewTransactionResponse(t ledger.Transaction) TransactionResponse {
+func NewTransactionResponse(t *pb.Transaction) TransactionResponse {
 	return TransactionResponse{
-		ID:          t.ID,
+		ID:          int(t.Id),
 		Amount:      t.Amount,
 		Category:    t.Category,
 		Description: t.Description,
@@ -58,8 +57,7 @@ func NewTransactionResponse(t ledger.Transaction) TransactionResponse {
 	}
 }
 
-// срез доменных моделей -> срез DTO
-func NewTransactionResponses(ts []ledger.Transaction) []TransactionResponse {
+func NewTransactionResponses(ts []*pb.Transaction) []TransactionResponse {
 	res := make([]TransactionResponse, 0, len(ts))
 	for _, t := range ts {
 		res = append(res, NewTransactionResponse(t))
@@ -67,36 +65,23 @@ func NewTransactionResponses(ts []ledger.Transaction) []TransactionResponse {
 	return res
 }
 
-func NewBulkTransactionResponse(summary ledger.ImportSummary) BulkTransactionResponse {
+func NewBulkTransactionResponse(summary *pb.ImportTransactionsResponse) BulkTransactionResponse {
 	response := BulkTransactionResponse{
-		Accepted: summary.Accepted,
-		Rejected: summary.Rejected,
+		Accepted: int(summary.Accepted),
+		Rejected: int(summary.Rejected),
 		Errors:   make([]TransactionImportError, 0, len(summary.Errors)),
 	}
 	for _, result := range summary.Errors {
-		var message string
-		switch result.Err {
-		case ledger.ErrNegativeAmount:
-			message = "invalid amount"
-		case ledger.ErrNullCategory:
-			message = "invalid category"
-		case ledger.ErrInvalidDate:
-			message = "invalid date"
-		case ledger.ErrBudget:
-			message = "budget exceeded"
-		default:
-			message = "failed to save transaction"
-		}
-		response.Errors = append(response.Errors, TransactionImportError{Index: result.Index, Error: message})
+		response.Errors = append(response.Errors, TransactionImportError{Index: int(result.Index), Error: result.Error})
 	}
 	return response
 }
 
-func (r CreateBudgetRequest) ToBudget() ledger.Budget {
-	return ledger.Budget{Category: r.Category, Limit: r.Limit}
+func (r CreateBudgetRequest) ToProto() *pb.CreateBudgetRequest {
+	return &pb.CreateBudgetRequest{Category: r.Category, Limit: r.Limit}
 }
 
-func NewBudgetResponse(t ledger.Budget) BudgetResponse {
+func NewBudgetResponse(t *pb.Budget) BudgetResponse {
 	return BudgetResponse{
 		Category: t.Category,
 		Limit:    t.Limit,

@@ -6,10 +6,13 @@ RUN go mod download
 
 COPY ledger.go ./
 COPY internal/ ./internal/
-# Ledger подключается к Gateway как библиотека.
-RUN CGO_ENABLED=0 go build -buildmode=archive -o /out/ledger.a .
+COPY ledger/ ./ledger/
+COPY cmd/ledger/ ./cmd/ledger/
+RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o /out/ledger ./cmd/ledger
 
 FROM alpine:latest AS runner
 WORKDIR /app
-COPY --from=builder /out/ledger.a ./ledger.a
+COPY --from=builder /out/ledger ./ledger
 COPY migrations/ ./migrations/
+EXPOSE 50051
+CMD ["./ledger"]
