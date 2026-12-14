@@ -2,6 +2,7 @@ package ledger_test
 
 import (
 	ledger "Ledger"
+	"Ledger/internal/identity"
 	"Ledger/ledgertest"
 	"errors"
 	"testing"
@@ -94,13 +95,14 @@ func TestAddTransaction(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			svc := ledgertest.Open(t)
-			if err := svc.SetBudget(t.Context(), budget); err != nil {
+			ctx := identity.WithUserID(t.Context(), "00000000-0000-0000-0000-000000000001")
+			if err := svc.SetBudget(ctx, budget); err != nil {
 				t.Errorf("set budget: %v", err)
 				return
 			}
 
-			_, got := svc.AddTransaction(t.Context(), tc.inputValue)
-			transactions, err := svc.ListTransactions(t.Context())
+			_, got := svc.AddTransaction(ctx, tc.inputValue)
+			transactions, err := svc.ListTransactions(ctx)
 			if err != nil {
 				t.Errorf("list transactions: %v", err)
 				return

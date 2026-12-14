@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"Ledger/internal/domain"
+	"Ledger/internal/identity"
 )
 
 type TransactionRepository struct {
@@ -13,9 +14,9 @@ type TransactionRepository struct {
 
 func (r TransactionRepository) Add(ctx context.Context, tx domain.Transaction) (domain.Transaction, error) {
 	err := r.db.QueryRowContext(ctx, `
-		INSERT INTO expenses (amount, category, description, date)
-		VALUES ($1, $2, $3, $4)
-		RETURNING id, amount`, tx.Amount, tx.Category, tx.Description, tx.Date).Scan(&tx.ID, &tx.Amount)
+		INSERT INTO expenses (user_id, amount, category, description, date)
+		VALUES ($1, $2, $3, $4, $5)
+		RETURNING id, amount`, identity.UserID(ctx), tx.Amount, tx.Category, tx.Description, tx.Date).Scan(&tx.ID, &tx.Amount)
 	if err != nil {
 		return domain.Transaction{}, err
 	}
@@ -25,7 +26,7 @@ func (r TransactionRepository) Add(ctx context.Context, tx domain.Transaction) (
 func (r TransactionRepository) List(ctx context.Context) ([]domain.Transaction, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT id, amount, category, COALESCE(description, ''), date
-		FROM expenses ORDER BY date DESC, id DESC`)
+		FROM expenses WHERE user_id = $1 ORDER BY date DESC, id DESC`, identity.UserID(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -51,15 +52,15 @@ func (r TransactionRepository) SumByCategory(ctx context.Context, category strin
 	var total float64
 	// Округляем новый расход так же, как при записи в expenses.amount.
 	err := r.db.QueryRowContext(ctx, `
-		SELECT COALESCE(SUM(amount), 0) + $2::numeric(14,2)
-		FROM expenses WHERE category = $1`, category, additionalAmount).Scan(&total)
+		SELECT COALESCE(SUM(amount), 0) + $3::numeric(14,2)
+		FROM expenses WHERE user_id = $1 AND category = $2`, identity.UserID(ctx), category, additionalAmount).Scan(&total)
 	return total, err
 }
 
 func (r TransactionRepository) Categories(ctx context.Context, from, to string) ([]string, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT DISTINCT category FROM expenses
-		WHERE date BETWEEN $1 AND $2`, from, to)
+		WHERE user_id = $1 AND date BETWEEN $2 AND $3`, identity.UserID(ctx), from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -80,6 +81,7 @@ func (r TransactionRepository) SumForPeriod(ctx context.Context, category, from,
 	var sum float64
 	err := r.db.QueryRowContext(ctx, `
 		SELECT COALESCE(SUM(amount), 0) FROM expenses
-		WHERE category = $1 AND date BETWEEN $2 AND $3`, category, from, to).Scan(&sum)
+		WHERE user_id = $1 AND category = $2 AND date BETWEEN $3 AND $4`,
+		identity.UserID(ctx), category, from, to).Scan(&sum)
 	return sum, err
 }

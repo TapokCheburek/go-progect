@@ -47,6 +47,10 @@ func writeRPCError(w http.ResponseWriter, err error, fallback string, asJSON boo
 	switch rpcStatus.Code() {
 	case codes.InvalidArgument:
 		code, message = http.StatusBadRequest, rpcStatus.Message()
+	case codes.AlreadyExists:
+		code, message = http.StatusConflict, rpcStatus.Message()
+	case codes.Unauthenticated:
+		code, message = http.StatusUnauthorized, rpcStatus.Message()
 	case codes.FailedPrecondition, codes.Aborted:
 		code, message = http.StatusConflict, "budget exceeded"
 	case codes.DeadlineExceeded:

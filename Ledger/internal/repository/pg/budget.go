@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"Ledger/internal/domain"
+	"Ledger/internal/identity"
 )
 
 type BudgetRepository struct {
@@ -14,10 +15,10 @@ type BudgetRepository struct {
 
 func (r BudgetRepository) Save(ctx context.Context, budget domain.Budget) error {
 	_, err := r.db.ExecContext(ctx, `
-		INSERT INTO budgets (category, limit_amount)
-		VALUES ($1, $2)
-		ON CONFLICT (category) DO UPDATE SET limit_amount = EXCLUDED.limit_amount`,
-		budget.Category, budget.Limit)
+		INSERT INTO budgets (user_id, category, limit_amount)
+		VALUES ($1, $2, $3)
+		ON CONFLICT (user_id, category) DO UPDATE SET limit_amount = EXCLUDED.limit_amount`,
+		identity.UserID(ctx), budget.Category, budget.Limit)
 	return err
 }
 
@@ -25,7 +26,8 @@ func (r BudgetRepository) GetByCategory(ctx context.Context, category string) (d
 	// Блокировка удерживается до завершения транзакции добавления расхода.
 	var limit float64
 	err := r.db.QueryRowContext(ctx,
-		"SELECT limit_amount FROM budgets WHERE category = $1 FOR UPDATE", category).Scan(&limit)
+		"SELECT limit_amount FROM budgets WHERE user_id = $1 AND category = $2 FOR UPDATE",
+		identity.UserID(ctx), category).Scan(&limit)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Budget{}, false, nil
 	}
@@ -36,7 +38,8 @@ func (r BudgetRepository) GetByCategory(ctx context.Context, category string) (d
 }
 
 func (r BudgetRepository) List(ctx context.Context) ([]domain.Budget, error) {
-	rows, err := r.db.QueryContext(ctx, "SELECT category, limit_amount FROM budgets ORDER BY category")
+	rows, err := r.db.QueryContext(ctx,
+		"SELECT category, limit_amount FROM budgets WHERE user_id = $1 ORDER BY category", identity.UserID(ctx))
 	if err != nil {
 		return nil, err
 	}

@@ -1,3 +1,8 @@
+x-jwt: &jwt
+  JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET in .env}"
+  JWT_ISSUER: "${JWT_ISSUER:-auth}"
+  JWT_AUDIENCE: "${JWT_AUDIENCE:-gateway}"
+
 services:
   db:
     image: postgres:16-alpine
@@ -5,9 +10,9 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-cashapp}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     ports:
-      - "${DB_PORT:-5432}:5432"
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -20,15 +25,27 @@ services:
     image: redis:latest
     container_name: cashapp-redis
     ports:
-      - "${REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     volumes:
       - redis_data:/data
+
+  auth:
+    build: ./Auth
+    environment:
+      <<: *jwt
+      JWT_TTL: "${JWT_TTL:-15m}"
+      AUTH_GRPC_PORT: "${AUTH_GRPC_PORT:-50052}"
+      DATABASE_URL: "${AUTH_DATABASE_URL:?Set AUTH_DATABASE_URL in .env}"
+    depends_on:
+      db:
+        condition: service_healthy
 
   ledger:
     build: ./Ledger
     environment:
+      <<: *jwt
       GRPC_PORT: "${GRPC_PORT:-50051}"
-      DATABASE_URL: "${LEDGER_DATABASE_URL:-postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-cashapp}?sslmode=disable}"
+      DATABASE_URL: "${LEDGER_DATABASE_URL:?Set LEDGER_DATABASE_URL in .env}"
       REDIS_ADDR: redis:6379
       REDIS_DB: "${REDIS_DB:-0}"
     depends_on:
@@ -40,14 +57,17 @@ services:
   gateway:
     build: ./Gateway
     ports:
-      - "${GATEWAY_PORT:-8080}:8080"
+      - "127.0.0.1:${GATEWAY_PORT:-8080}:8080"
     environment:
+      <<: *jwt
+      AUTH_ADDR: "${AUTH_ADDR:-auth:${AUTH_GRPC_PORT:-50052}}"
       LEDGER_ADDR: "${LEDGER_ADDR:-ledger:${GRPC_PORT:-50051}}"
       REQUEST_TIMEOUT: "${REQUEST_TIMEOUT:-2s}"
       HTTP_READ_TIMEOUT: "${HTTP_READ_TIMEOUT:-5s}"
       HTTP_WRITE_TIMEOUT: "${HTTP_WRITE_TIMEOUT:-10s}"
     depends_on:
       - db
+      - auth
       - ledger
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:8080/ping"]

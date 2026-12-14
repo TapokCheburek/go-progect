@@ -10,6 +10,7 @@ import (
 	"os"
 	"time"
 
+	authpb "Gateway/auth/v1"
 	"Gateway/internal/API"
 	"Gateway/internal/middleware"
 	pb "Gateway/ledger/v1"
@@ -33,7 +34,12 @@ func main() {
 
 func run() error {
 	if err := godotenv.Load(); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("Gateway: не удалось загрузить .env: %w", err)
+		return errors.New("Gateway: не удалось прочитать .env")
+	}
+	secret := []byte(os.Getenv("JWT_SECRET"))
+	issuer, audience := os.Getenv("JWT_ISSUER"), os.Getenv("JWT_AUDIENCE")
+	if len(secret) < 32 || issuer == "" || audience == "" {
+		return errors.New("Gateway: укажите JWT_SECRET (минимум 32 байта), JWT_ISSUER и JWT_AUDIENCE")
 	}
 	requestTimeout, err := timeoutFromEnv("REQUEST_TIMEOUT", 2*time.Second)
 	if err != nil {
@@ -64,9 +70,24 @@ func run() error {
 	go logLedgerConnection(conn, addr)
 	client := pb.NewLedgerServiceClient(conn)
 
+	authAddr := os.Getenv("AUTH_ADDR")
+	if authAddr == "" {
+		authAddr = "localhost:50052"
+	}
+	authConn, err := grpc.NewClient(authAddr,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithDisableServiceConfig(),
+	)
+	if err != nil {
+		return fmt.Errorf("Gateway: создание gRPC-клиента Auth: %w", err)
+	}
+	defer authConn.Close()
+
 	root := http.NewServeMux()
 	root.HandleFunc("/ping", getPing)
-	root.Handle("/api/", http.StripPrefix("/api", API.NewAPIRouter(client)))
+	API.RegisterAuthRoutes(root, authpb.NewAuthServiceClient(authConn))
+	api := http.StripPrefix("/api", API.NewAPIRouter(client))
+	root.Handle("/api/", middleware.JWT(api, secret, issuer, audience))
 
 	server := &http.Server{
 		Addr:         ":8080",

@@ -27,7 +27,12 @@ func main() {
 
 func run() error {
 	if err := godotenv.Load(); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("Ledger: не удалось загрузить .env: %w", err)
+		return errors.New("Ledger: не удалось прочитать .env")
+	}
+	secret := []byte(os.Getenv("JWT_SECRET"))
+	issuer, audience := os.Getenv("JWT_ISSUER"), os.Getenv("JWT_AUDIENCE")
+	if len(secret) < 32 || issuer == "" || audience == "" {
+		return errors.New("Ledger: укажите JWT_SECRET (минимум 32 байта), JWT_ISSUER и JWT_AUDIENCE")
 	}
 	port := os.Getenv("GRPC_PORT")
 	if port == "" {
@@ -51,7 +56,7 @@ func run() error {
 		return fmt.Errorf("Ledger: не удалось открыть порт %s: %w", port, err)
 	}
 
-	server := grpc.NewServer()
+	server := grpc.NewServer(grpc.UnaryInterceptor(grpcserver.Authenticate(secret, issuer, audience)))
 	pb.RegisterLedgerServiceServer(server, grpcserver.New(svc))
 	go func() {
 		<-ctx.Done()

@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"time"
 
+	"Ledger/internal/identity"
+
 	"github.com/redis/go-redis/v9"
 )
 
@@ -56,12 +58,16 @@ func (c *Client) Close() {
 	}
 }
 
+func (c *Client) userKey(ctx context.Context, key string) string {
+	return c.prefix + "user:" + identity.UserID(ctx) + ":" + key
+}
+
 // Get считает отсутствие ключа, сбой Redis и повреждённый JSON промахом кеша.
 func (c *Client) Get(ctx context.Context, key string, dest any) bool {
 	if c == nil {
 		return false
 	}
-	data, err := c.redis.Get(ctx, c.prefix+key).Bytes()
+	data, err := c.redis.Get(ctx, c.userKey(ctx, key)).Bytes()
 	return err == nil && json.Unmarshal(data, dest) == nil
 }
 
@@ -73,7 +79,7 @@ func (c *Client) Set(ctx context.Context, key string, value any, ttl time.Durati
 	if err != nil {
 		return
 	}
-	if err := c.redis.Set(ctx, c.prefix+key, data, ttl).Err(); err != nil {
+	if err := c.redis.Set(ctx, c.userKey(ctx, key), data, ttl).Err(); err != nil {
 		log.Printf("Ledger: не удалось записать кеш Redis: %v", err)
 	}
 }
@@ -82,7 +88,7 @@ func (c *Client) Delete(ctx context.Context, key string) {
 	if c == nil {
 		return
 	}
-	if err := c.redis.Del(ctx, c.prefix+key).Err(); err != nil {
+	if err := c.redis.Del(ctx, c.userKey(ctx, key)).Err(); err != nil {
 		log.Printf("Ledger: не удалось сбросить кеш Redis: %v", err)
 	}
 }
