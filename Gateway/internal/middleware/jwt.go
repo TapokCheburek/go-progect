@@ -1,7 +1,6 @@
 package middleware
 
 import (
-	"encoding/json"
 	"net/http"
 	"strings"
 
@@ -32,8 +31,6 @@ func JWT(next http.Handler, secret []byte, issuer, audience string) http.Handler
 			}
 		}
 		w.Header().Set("WWW-Authenticate", "Bearer")
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.WriteHeader(http.StatusUnauthorized)
-		json.NewEncoder(w).Encode(map[string]string{"error": "unauthorized"})
+		WriteError(w, http.StatusUnauthorized, "unauthorized")
 	})
 }

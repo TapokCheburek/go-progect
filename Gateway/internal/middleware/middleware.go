@@ -56,6 +56,15 @@ func Timeout(next http.Handler, requestTimeout time.Duration) http.Handler {
 		}
 
 		maps.Copy(w.Header(), response.header)
+		// Стандартный ServeMux отвечает на неизвестный маршрут или метод текстом.
+		switch response.status {
+		case http.StatusNotFound:
+			WriteError(w, response.status, "not found")
+			return
+		case http.StatusMethodNotAllowed:
+			WriteError(w, response.status, "method not allowed")
+			return
+		}
 		if response.status != 0 {
 			w.WriteHeader(response.status)
 		}
@@ -64,9 +73,13 @@ func Timeout(next http.Handler, requestTimeout time.Duration) http.Handler {
 }
 
 func WriteTimeout(w http.ResponseWriter) {
+	WriteError(w, http.StatusGatewayTimeout, "gateway timeout")
+}
+
+func WriteError(w http.ResponseWriter, code int, message string) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(http.StatusGatewayTimeout)
-	json.NewEncoder(w).Encode(map[string]string{"error": "gateway timeout"})
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(map[string]string{"error": message})
 }
 
 type responseBuffer struct {

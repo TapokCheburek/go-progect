@@ -41,7 +41,7 @@ compose-up:
 	docker compose up -d --build --wait
 
 compose-down:
-	docker compose down
+	docker compose --profile tunnel down
 
 logs:
 	docker compose logs -f gateway auth ledger db

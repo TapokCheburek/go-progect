@@ -26,6 +26,7 @@ func NewAPIRouter(client pb.LedgerServiceClient) http.Handler {
 	api.HandleFunc("POST /transactions", h.createTransaction)
 	api.HandleFunc("POST /transactions/bulk", h.importTransactions)
 	api.HandleFunc("GET /transactions", h.listTransactions)
+	api.HandleFunc("GET /transactions/export.csv", h.exportTransactions)
 	//api.HandleFunc("GET /transactions/{id}", getTransaction)
 	//api.HandleFunc("PUT /transactions/{id}", updateTransaction)
 	//api.HandleFunc("DELETE /transactions/{id}", deleteTransaction)
@@ -41,7 +42,7 @@ func NewAPIRouter(client pb.LedgerServiceClient) http.Handler {
 	return api
 }
 
-func writeRPCError(w http.ResponseWriter, err error, fallback string, asJSON bool) {
+func writeRPCError(w http.ResponseWriter, err error, fallback string) {
 	code, message := http.StatusInternalServerError, fallback
 	rpcStatus := status.Convert(err)
 	switch rpcStatus.Code() {
@@ -53,17 +54,16 @@ func writeRPCError(w http.ResponseWriter, err error, fallback string, asJSON boo
 		code, message = http.StatusUnauthorized, rpcStatus.Message()
 	case codes.FailedPrecondition, codes.Aborted:
 		code, message = http.StatusConflict, "budget exceeded"
-	case codes.DeadlineExceeded:
+	case codes.DeadlineExceeded, codes.Canceled:
 		middleware.WriteTimeout(w)
 		return
 	}
-	if asJSON {
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.WriteHeader(code)
-		json.NewEncoder(w).Encode(map[string]string{"error": message})
-		return
-	}
-	http.Error(w, message, code)
+	middleware.WriteError(w, code, message)
+}
+
+func decodeJSON(body io.Reader, dst any) bool {
+	decoder := json.NewDecoder(body)
+	return decoder.Decode(dst) == nil && decoder.Decode(&struct{}{}) == io.EOF
 }
 
 func (h handler) reportSummary(w http.ResponseWriter, r *http.Request) {
@@ -72,7 +72,7 @@ func (h handler) reportSummary(w http.ResponseWriter, r *http.Request) {
 		From: query.Get("from"), To: query.Get("to"),
 	})
 	if err != nil {
-		writeRPCError(w, err, "failed to get report summary", true)
+		writeRPCError(w, err, "failed to get report summary")
 		return
 	}
 	totals := summary.GetTotals()
@@ -84,18 +84,18 @@ func (h handler) reportSummary(w http.ResponseWriter, r *http.Request) {
 }
 
 func notImplemented(w http.ResponseWriter, _ *http.Request) {
-	http.Error(w, "not implemented", http.StatusNotImplemented)
+	middleware.WriteError(w, http.StatusNotImplemented, "not implemented")
 }
 
 func (h handler) createTransaction(w http.ResponseWriter, r *http.Request) {
-	var req CreateTransactionRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+	var req *CreateTransactionRequest
+	if !decodeJSON(r.Body, &req) || req == nil {
+		middleware.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	tx, err := h.client.AddTransaction(r.Context(), req.ToProto())
 	if err != nil {
-		writeRPCError(w, err, "failed to save transaction", false)
+		writeRPCError(w, err, "failed to save transaction")
 		return
 	}
 
@@ -112,17 +112,14 @@ func (h handler) importTransactions(w http.ResponseWriter, r *http.Request) {
 		var err error
 		workers, err = strconv.Atoi(query.Get("workers"))
 		if err != nil || workers <= 0 {
-			w.WriteHeader(http.StatusBadRequest)
-			json.NewEncoder(w).Encode(map[string]string{"error": "workers must be a positive integer"})
+			middleware.WriteError(w, http.StatusBadRequest, "workers must be a positive integer")
 			return
 		}
 	}
 
 	var requests []CreateTransactionRequest
-	decoder := json.NewDecoder(r.Body)
-	if decoder.Decode(&requests) != nil || requests == nil || decoder.Decode(&struct{}{}) != io.EOF {
-		w.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(w).Encode(map[string]string{"error": "expected a JSON array of transactions"})
+	if !decodeJSON(r.Body, &requests) || requests == nil {
+		middleware.WriteError(w, http.StatusBadRequest, "expected a JSON array of transactions")
 		return
 	}
 	transactions := make([]*pb.CreateTransactionRequest, len(requests))
@@ -134,7 +131,7 @@ func (h handler) importTransactions(w http.ResponseWriter, r *http.Request) {
 		Transactions: transactions, Workers: int64(workers),
 	})
 	if err != nil {
-		writeRPCError(w, err, "failed to import transactions", true)
+		writeRPCError(w, err, "failed to import transactions")
 		return
 	}
 	json.NewEncoder(w).Encode(NewBulkTransactionResponse(results))
@@ -143,7 +140,7 @@ func (h handler) importTransactions(w http.ResponseWriter, r *http.Request) {
 func (h handler) listTransactions(w http.ResponseWriter, r *http.Request) {
 	transactions, err := h.client.ListTransactions(r.Context(), &emptypb.Empty{})
 	if err != nil {
-		writeRPCError(w, err, "failed to list transactions", false)
+		writeRPCError(w, err, "failed to list transactions")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -162,7 +159,7 @@ func getTransaction(w http.ResponseWriter, r *http.Request) {
 func (h handler) listBudgets(w http.ResponseWriter, r *http.Request) {
 	budgets, err := h.client.ListBudgets(r.Context(), &emptypb.Empty{})
 	if err != nil {
-		writeRPCError(w, err, "failed to list budgets", false)
+		writeRPCError(w, err, "failed to list budgets")
 		return
 	}
 	response := make(map[string]BudgetResponse, len(budgets.GetBudgets()))
@@ -175,14 +172,14 @@ func (h handler) listBudgets(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h handler) createBudgetRequest(w http.ResponseWriter, r *http.Request) {
-	var req CreateBudgetRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "invalid json", http.StatusBadRequest)
+	var req *CreateBudgetRequest
+	if !decodeJSON(r.Body, &req) || req == nil {
+		middleware.WriteError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	budget, err := h.client.SetBudget(r.Context(), req.ToProto())
 	if err != nil {
-		writeRPCError(w, err, "failed to save budget", false)
+		writeRPCError(w, err, "failed to save budget")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

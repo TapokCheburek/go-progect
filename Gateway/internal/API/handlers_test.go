@@ -2,8 +2,8 @@ package API
 
 import (
 	"context"
+	"encoding/csv"
 	"encoding/json"
-	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -29,6 +29,7 @@ type testLedger struct {
 	budgets      []*pb.Budget
 	transactions []*pb.Transaction
 	addErr       error
+	listErr      error
 }
 
 func (s *testLedger) SetBudget(_ context.Context, req *pb.CreateBudgetRequest) (*pb.Budget, error) {
@@ -60,6 +61,9 @@ func (s *testLedger) AddTransaction(_ context.Context, req *pb.CreateTransaction
 }
 
 func (s *testLedger) ListTransactions(context.Context, *emptypb.Empty) (*pb.ListTransactionsResponse, error) {
+	if s.listErr != nil {
+		return nil, s.listErr
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return &pb.ListTransactionsResponse{Transactions: s.transactions}, nil
@@ -97,6 +101,7 @@ func TestNewBudgetResponse(t *testing.T) {
 		{name: "create_budget", method: http.MethodPost, body: `{"category":"Еда","limit":5000}`, wantStatus: http.StatusCreated},
 		{name: "list_created_budget", method: http.MethodGet, wantStatus: http.StatusOK},
 		{name: "invalid_json", method: http.MethodPost, body: `{"category":`, wantStatus: http.StatusBadRequest},
+		{name: "two_objects", method: http.MethodPost, body: `{"category":"Еда","limit":5000} {}`, wantStatus: http.StatusBadRequest},
 	}
 	want := BudgetResponse{Category: "Еда", Limit: 5000}
 
@@ -129,13 +134,17 @@ func TestNewBudgetResponse(t *testing.T) {
 			defer resp.Body.Close()
 
 			assert.Equal(t, tc.wantStatus, resp.StatusCode)
-			if tc.wantStatus == http.StatusBadRequest {
-				return
-			}
 			assert.Equal(t, "application/json; charset=utf-8", resp.Header.Get("Content-Type"))
 
 			decoder := json.NewDecoder(resp.Body)
 			switch tc.wantStatus {
+			case http.StatusBadRequest:
+				var got map[string]string
+				if err := decoder.Decode(&got); err != nil {
+					t.Errorf("decode budget error: %v", err)
+					return
+				}
+				assert.Equal(t, map[string]string{"error": "invalid json"}, got)
 			case http.StatusCreated:
 				var got BudgetResponse
 				if err := decoder.Decode(&got); err != nil {
@@ -162,6 +171,7 @@ func TestTransactionsResponse(t *testing.T) {
 		wantStatus int
 		wantTx     TransactionResponse
 		addErr     error
+		wantError  string
 	}{
 		{
 			name:       "ok",
@@ -169,8 +179,9 @@ func TestTransactionsResponse(t *testing.T) {
 			wantStatus: http.StatusCreated,
 			wantTx:     TransactionResponse{ID: 1, Amount: 75.5, Category: "Обеды", Description: "Суп", Date: "2026-12-10"},
 		},
-		{name: "exceeded", body: `{"amount":101,"category":"Обеды","date":"2026-12-10"}`, wantStatus: http.StatusConflict, addErr: status.Error(codes.FailedPrecondition, "budget exceeded")},
-		{name: "bad_json", body: `{"amount":`, wantStatus: http.StatusBadRequest},
+		{name: "exceeded", body: `{"amount":101,"category":"Обеды","date":"2026-12-10"}`, wantStatus: http.StatusConflict, addErr: status.Error(codes.FailedPrecondition, "budget exceeded"), wantError: "budget exceeded"},
+		{name: "bad_json", body: `{"amount":`, wantStatus: http.StatusBadRequest, wantError: "invalid json"},
+		{name: "two_objects", body: `{"amount":1,"category":"Обеды"} {}`, wantStatus: http.StatusBadRequest, wantError: "invalid json"},
 	}
 
 	for _, tc := range cases {
@@ -196,6 +207,7 @@ func TestTransactionsResponse(t *testing.T) {
 			}
 			defer resp.Body.Close()
 			assert.Equal(t, tc.wantStatus, resp.StatusCode)
+			assert.Equal(t, "application/json; charset=utf-8", resp.Header.Get("Content-Type"))
 
 			wantList := []TransactionResponse{}
 			if tc.wantStatus == http.StatusCreated {
@@ -206,13 +218,13 @@ func TestTransactionsResponse(t *testing.T) {
 				}
 				assert.Equal(t, tc.wantTx, created)
 				wantList = append(wantList, tc.wantTx)
-			} else if tc.addErr != nil {
-				body, err := io.ReadAll(resp.Body)
-				if err != nil {
-					t.Errorf("read transaction error: %v", err)
+			} else {
+				var got map[string]string
+				if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+					t.Errorf("decode transaction error: %v", err)
 					return
 				}
-				assert.Equal(t, status.Convert(tc.addErr).Message(), strings.TrimSpace(string(body)))
+				assert.Equal(t, map[string]string{"error": tc.wantError}, got)
 			}
 
 			list, err := client.Get(transactionsURL)
@@ -228,6 +240,66 @@ func TestTransactionsResponse(t *testing.T) {
 				return
 			}
 			assert.Equal(t, wantList, transactions)
+		})
+	}
+}
+
+func TestExportTransactions(t *testing.T) {
+	cases := []struct {
+		name         string
+		transactions []*pb.Transaction
+		listErr      error
+		wantStatus   int
+		wantRows     [][]string
+	}{
+		{
+			name: "ok", wantStatus: http.StatusOK,
+			transactions: []*pb.Transaction{
+				{Id: 7, Date: "2026-12-14", Category: "Еда", Amount: 75.5, Description: "Чай, \"чёрный\"\nс лимоном"},
+				{Id: 4, Date: "2026-12-12", Category: "=1+1", Amount: 12, Description: "+2"},
+			},
+			wantRows: [][]string{
+				{"7", "2026-12-14", "Еда", "75.50", "Чай, \"чёрный\"\nс лимоном"},
+				{"4", "2026-12-12", "'=1+1", "12.00", "'+2"},
+			},
+		},
+		{name: "empty", wantStatus: http.StatusOK},
+		{
+			name: "ledger_error", wantStatus: http.StatusInternalServerError,
+			listErr: status.Error(codes.Internal, "database details"),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := newTestAPI(t, &testLedger{transactions: tc.transactions, listErr: tc.listErr})
+			resp, err := server.Client().Get(server.URL + "/api/transactions/export.csv")
+			if err != nil {
+				t.Errorf("GET export.csv: %v", err)
+				return
+			}
+			defer resp.Body.Close()
+			assert.Equal(t, tc.wantStatus, resp.StatusCode)
+			if tc.wantStatus != http.StatusOK {
+				assert.Equal(t, "application/json; charset=utf-8", resp.Header.Get("Content-Type"))
+				assert.Equal(t, "", resp.Header.Get("Content-Disposition"))
+				var got map[string]string
+				if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+					t.Errorf("decode export error: %v", err)
+					return
+				}
+				assert.Equal(t, map[string]string{"error": "failed to list transactions"}, got)
+				return
+			}
+
+			assert.Equal(t, "text/csv; charset=utf-8", resp.Header.Get("Content-Type"))
+			assert.Equal(t, `attachment; filename="transactions.csv"`, resp.Header.Get("Content-Disposition"))
+			rows, err := csv.NewReader(resp.Body).ReadAll()
+			if err != nil {
+				t.Errorf("read CSV: %v", err)
+				return
+			}
+			header := []string{"id", "date", "category", "amount", "description"}
+			assert.Equal(t, append([][]string{header}, tc.wantRows...), rows)
 		})
 	}
 }

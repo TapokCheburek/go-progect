@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <style>
+    body { margin: 8px 18px; font: 14px Arial, sans-serif; color: #233b50; }
+    label { display: block; margin: 13px 0 5px; font-weight: bold; }
+    input { width: 100%; box-sizing: border-box; padding: 9px; font: inherit;
+            border: 1px solid #a6bdcb; border-radius: 5px; }
+    button { background: #233b50; color: white; padding: 10px 25px; font: inherit;
+             border: none; border-radius: 5px; cursor: pointer; }
+    button:disabled { opacity: 0.6; }
+    p { line-height: 1.4; margin: 10px 0; }
+    #error { color: #a12929; }
+  </style>
+</head>
+<body>
+  <form id="login">
+    <label for="gateway">HTTPS-адрес вашего Gateway</label>
+    <input id="gateway" type="url" value="<?= gateway ?>" placeholder="https://api.example.com" required>
+    <label for="email">Email в CashApp</label>
+    <input id="email" type="email" autocomplete="username" required>
+    <label for="password">Пароль CashApp</label>
+    <input id="password" type="password" autocomplete="current-password" required>
+    <p>Проверьте адрес перед входом. Скрипт сохранит токен до выхода или истечения сеанса.</p>
+    <button type="submit">Войти</button>
+    <p id="error" role="alert"></p>
+  </form>
+  <script>
+    const form = document.getElementById('login');
+    const button = form.querySelector('button');
+    const error = document.getElementById('error');
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      button.disabled = true;
+      error.textContent = '';
+      google.script.run
+        .withSuccessHandler(() => google.script.host.close())
+        .withFailureHandler(err => {
+          button.disabled = false;
+          error.textContent = err.message;
+        })
+        .login(form.elements.gateway.value, form.elements.email.value, form.elements.password.value);
+      form.elements.password.value = '';
+    });
+  </script>
+</body>
+</html>

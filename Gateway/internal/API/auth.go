@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	pb "Gateway/auth/v1"
+	"Gateway/internal/middleware"
 )
 
 type authHandler struct {
@@ -28,8 +29,7 @@ func readCredentials(w http.ResponseWriter, r *http.Request) *pb.Credentials {
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&req) != nil || decoder.Decode(&struct{}{}) != io.EOF || req.Email == "" || req.Password == "" {
-		w.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(w).Encode(map[string]string{"error": "expected JSON with email and password"})
+		middleware.WriteError(w, http.StatusBadRequest, "expected JSON with email and password")
 		return nil
 	}
 	return &pb.Credentials{Email: req.Email, Password: req.Password}
@@ -42,7 +42,7 @@ func (h authHandler) register(w http.ResponseWriter, r *http.Request) {
 	}
 	user, err := h.client.Register(r.Context(), req)
 	if err != nil {
-		writeRPCError(w, err, "registration failed", true)
+		writeRPCError(w, err, "registration failed")
 		return
 	}
 	w.WriteHeader(http.StatusCreated)
@@ -56,7 +56,7 @@ func (h authHandler) login(w http.ResponseWriter, r *http.Request) {
 	}
 	token, err := h.client.Login(r.Context(), req)
 	if err != nil {
-		writeRPCError(w, err, "login failed", true)
+		writeRPCError(w, err, "login failed")
 		return
 	}
 	json.NewEncoder(w).Encode(map[string]any{
