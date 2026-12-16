@@ -1,0 +1,66 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: cashapp
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d cashapp"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/cashapp?sslmode=disable
+      REDIS_ADDR: 127.0.0.1:6379
+      USE_COMPOSE_DB: "0"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: Ledger/go.mod
+          cache-dependency-path: "**/go.sum"
+
+      - name: Build Auth, Gateway and Ledger
+        run: make build
+
+      - name: Apply migrations
+        run: |
+          go install github.com/pressly/goose/v3/cmd/goose@v3.30.2
+          make migrate-up
+
+      - name: Vet and test with the race detector
+        run: |
+          go work init ./Auth ./Gateway ./Ledger
+          go vet ./Auth/... ./Gateway/... ./Ledger/...
+          go test -race -count=1 -covermode=atomic \
+            -coverpkg=./Auth/...,./Gateway/...,./Ledger/... -coverprofile=cover.out \
+            ./Auth/... ./Gateway/... ./Ledger/...
+          go tool cover -func=cover.out | tail -n 1
+          go tool cover -html=cover.out -o cover.html
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: coverage
+          path: |
+            cover.out
+            cover.html
+          if-no-files-found: error

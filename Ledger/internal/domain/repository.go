@@ -7,6 +7,7 @@ type BudgetRepository interface {
 	Save(ctx context.Context, budget Budget) error
 	GetByCategory(ctx context.Context, category string) (budget Budget, found bool, err error)
 	List(ctx context.Context) ([]Budget, error)
+	BudgetVersion(ctx context.Context) (int64, error)
 }
 
 type TransactionRepository interface {
@@ -15,6 +16,7 @@ type TransactionRepository interface {
 	List(ctx context.Context) ([]Transaction, error)
 	// SumByCategory учитывает и переданную сумму будущего расхода.
 	SumByCategory(ctx context.Context, category string, additionalAmount float64) (float64, error)
+	ReportVersion(ctx context.Context) (int64, error)
 	Categories(ctx context.Context, from, to string) ([]string, error)
 	SumForPeriod(ctx context.Context, category, from, to string) (float64, error)
 }

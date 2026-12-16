@@ -14,12 +14,27 @@ type BudgetRepository struct {
 }
 
 func (r BudgetRepository) Save(ctx context.Context, budget domain.Budget) error {
+	// Бюджет и версия списка меняются атомарно, в том числе при загрузке из JSON.
 	_, err := r.db.ExecContext(ctx, `
-		INSERT INTO budgets (user_id, category, limit_amount)
-		VALUES ($1, $2, $3)
-		ON CONFLICT (user_id, category) DO UPDATE SET limit_amount = EXCLUDED.limit_amount`,
+		WITH saved AS (
+			INSERT INTO budgets (user_id, category, limit_amount)
+			VALUES ($1, $2, $3)
+			ON CONFLICT (user_id, category) DO UPDATE SET limit_amount = EXCLUDED.limit_amount
+			RETURNING user_id
+		)
+		INSERT INTO budget_versions (user_id, version)
+		SELECT user_id, 1 FROM saved
+		ON CONFLICT (user_id) DO UPDATE SET version = budget_versions.version + 1`,
 		identity.UserID(ctx), budget.Category, budget.Limit)
 	return err
+}
+
+func (r BudgetRepository) BudgetVersion(ctx context.Context) (int64, error) {
+	var version int64
+	err := r.db.QueryRowContext(ctx, `
+		SELECT COALESCE((SELECT version FROM budget_versions WHERE user_id = $1), 0)`,
+		identity.UserID(ctx)).Scan(&version)
+	return version, err
 }
 
 func (r BudgetRepository) GetByCategory(ctx context.Context, category string) (domain.Budget, bool, error) {

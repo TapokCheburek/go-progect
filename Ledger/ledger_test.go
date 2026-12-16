@@ -6,6 +6,7 @@ import (
 	"Ledger/ledgertest"
 	"errors"
 	"testing"
+	"time"
 )
 
 type inputT = ledger.Transaction
@@ -117,4 +118,35 @@ func TestAddTransaction(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestReportAfterTransaction(t *testing.T) {
+	svc := ledgertest.Open(t)
+	ctx := identity.WithUserID(t.Context(), "00000000-0000-0000-0000-000000000001")
+	day := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
+	if err := svc.SetBudget(ctx, ledger.Budget{Category: "Еда", Limit: 100}); err != nil {
+		t.Fatal(err)
+	}
+	checkReport := func(want float64) {
+		t.Helper()
+		report, err := svc.GetReportSummary(ctx, day, day)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if report["Еда"] != want {
+			t.Errorf("сумма расходов = %v, ожидалось %v", report["Еда"], want)
+		}
+	}
+
+	checkReport(0)
+	tx := ledger.Transaction{Category: "Еда", Amount: 40, Date: day.Format(time.DateOnly)}
+	if _, err := svc.AddTransaction(ctx, tx); err != nil {
+		t.Fatal(err)
+	}
+	checkReport(40)
+	// Вторая запись пакета превышает лимит.
+	if _, err := svc.ImportTransactions(ctx, []ledger.Transaction{tx, tx}, 2); err != nil {
+		t.Fatal(err)
+	}
+	checkReport(80)
 }

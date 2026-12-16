@@ -13,14 +13,31 @@ type TransactionRepository struct {
 }
 
 func (r TransactionRepository) Add(ctx context.Context, tx domain.Transaction) (domain.Transaction, error) {
+	// Расход и новая версия отчётов становятся видны всем экземплярам Ledger одновременно.
 	err := r.db.QueryRowContext(ctx, `
-		INSERT INTO expenses (user_id, amount, category, description, date)
-		VALUES ($1, $2, $3, $4, $5)
-		RETURNING id, amount`, identity.UserID(ctx), tx.Amount, tx.Category, tx.Description, tx.Date).Scan(&tx.ID, &tx.Amount)
+		WITH added AS (
+			INSERT INTO expenses (user_id, amount, category, description, date)
+			VALUES ($1, $2, $3, $4, $5)
+			RETURNING id, amount, user_id
+		), bumped AS (
+			INSERT INTO report_versions (user_id, version)
+			SELECT user_id, 1 FROM added
+			ON CONFLICT (user_id) DO UPDATE SET version = report_versions.version + 1
+		)
+		SELECT id, amount FROM added`,
+		identity.UserID(ctx), tx.Amount, tx.Category, tx.Description, tx.Date).Scan(&tx.ID, &tx.Amount)
 	if err != nil {
 		return domain.Transaction{}, err
 	}
 	return tx, nil
+}
+
+func (r TransactionRepository) ReportVersion(ctx context.Context) (int64, error) {
+	var version int64
+	err := r.db.QueryRowContext(ctx, `
+		SELECT COALESCE((SELECT version FROM report_versions WHERE user_id = $1), 0)`,
+		identity.UserID(ctx)).Scan(&version)
+	return version, err
 }
 
 func (r TransactionRepository) List(ctx context.Context) ([]domain.Transaction, error) {

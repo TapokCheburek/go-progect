@@ -3,32 +3,63 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"expvar"
+	"fmt"
 	"io"
+	"log"
 	"time"
 
+	"Ledger/internal/cache"
 	"Ledger/internal/domain"
 )
 
-const budgetsKey = "budgets:all"
+var cacheReads = expvar.NewMap("ledger_cache_reads_total")
 
-func (a *App) SetBudget(ctx context.Context, b domain.Budget) error {
-	if err := a.Ledger.SetBudget(ctx, b); err != nil {
-		return err
+func (a *App) readCache(ctx context.Context, name, key string, dest any) cache.ReadResult {
+	result, err := a.cache.Get(ctx, key, dest)
+	if result == cache.Disabled {
+		return result
 	}
-	a.cache.Delete(ctx, budgetsKey)
-	return nil
+	// Счётчики общие для процесса. В метках нет ID пользователя, дат и версий.
+	label := name + "." + string(result)
+	cacheReads.Add(label, 1)
+	total := cacheReads.Get(label)
+	if err != nil {
+		log.Printf("Ledger: cache=%s result=%s total=%s error_type=%T", name, result, total, err)
+	} else {
+		log.Printf("Ledger: cache=%s result=%s total=%s", name, result, total)
+	}
+	return result
 }
 
 func (a *App) ListBudgets(ctx context.Context) ([]domain.Budget, error) {
-	var budgets []domain.Budget
-	if a.cache.Get(ctx, budgetsKey, &budgets) && budgets != nil {
-		return budgets, nil
+	if a.cache == nil {
+		return a.Ledger.ListBudgets(ctx)
 	}
-	budgets, err := a.Ledger.ListBudgets(ctx)
+	version, err := a.Ledger.BudgetVersion(ctx)
 	if err != nil {
 		return nil, err
 	}
-	a.cache.Set(ctx, budgetsKey, budgets, 15*time.Second)
+	// Запоздавший Set сохранит старый список только под прочитанной версией.
+	key := fmt.Sprintf("budgets:all:v%d", version)
+	var budgets []domain.Budget
+	result := a.readCache(ctx, "budgets", key, &budgets)
+	switch result {
+	case cache.Hit:
+		return budgets, nil
+	case cache.Canceled:
+		return nil, ctx.Err()
+	}
+	budgets, err = a.Ledger.ListBudgets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if result == cache.Miss {
+		a.cache.Set(ctx, key, budgets, 15*time.Second)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return budgets, nil
 }
 
@@ -37,11 +68,7 @@ func (a *App) LoadBudgets(ctx context.Context, r io.Reader) error {
 	if err := json.NewDecoder(r).Decode(&budgets); err != nil {
 		return domain.ErrReadJSON
 	}
-	if err := a.Ledger.SaveBudgets(ctx, budgets); err != nil {
-		return err
-	}
-	a.cache.Delete(ctx, budgetsKey)
-	return nil
+	return a.Ledger.SaveBudgets(ctx, budgets)
 }
 
 func (a *App) GetReportSummary(ctx context.Context, from, to time.Time) (map[string]float64, error) {
@@ -49,14 +76,28 @@ func (a *App) GetReportSummary(ctx context.Context, from, to time.Time) (map[str
 		return nil, err
 	}
 	start, end := from.Format(time.DateOnly), to.Format(time.DateOnly)
-	key := "report:summary:" + start + ":" + end
+	if a.cache == nil {
+		return a.Ledger.GetReportSummary(ctx, start, end)
+	}
+	version, err := a.Ledger.ReportVersion(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// Даже если во время расчёта появится расход, результат останется под старым ключом.
+	key := fmt.Sprintf("report:summary:v%d:%s:%s", version, start, end)
 	var summary map[string]float64
-	if !a.cache.Get(ctx, key, &summary) || summary == nil {
-		var err error
-		summary, err = a.Ledger.GetReportSummary(ctx, start, end)
-		if err != nil {
-			return nil, err
-		}
+	result := a.readCache(ctx, "report", key, &summary)
+	switch result {
+	case cache.Hit:
+		return summary, nil
+	case cache.Canceled:
+		return nil, ctx.Err()
+	}
+	summary, err = a.Ledger.GetReportSummary(ctx, start, end)
+	if err != nil {
+		return nil, err
+	}
+	if result == cache.Miss {
 		a.cache.Set(ctx, key, summary, 30*time.Second)
 	}
 	if err := ctx.Err(); err != nil {

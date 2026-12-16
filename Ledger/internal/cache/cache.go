@@ -1,8 +1,10 @@
 package cache
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"os"
 	"strconv"
@@ -62,13 +64,43 @@ func (c *Client) userKey(ctx context.Context, key string) string {
 	return c.prefix + "user:" + identity.UserID(ctx) + ":" + key
 }
 
-// Get считает отсутствие ключа, сбой Redis и повреждённый JSON промахом кеша.
-func (c *Client) Get(ctx context.Context, key string, dest any) bool {
+type ReadResult string
+
+const (
+	Hit         ReadResult = "hit"
+	Miss        ReadResult = "miss"
+	RedisError  ReadResult = "redis_error"
+	DecodeError ReadResult = "decode_error"
+	Disabled    ReadResult = "disabled"
+	Canceled    ReadResult = "canceled"
+)
+
+// Get возвращает Miss только для отсутствующего ключа. dest можно использовать только при Hit.
+func (c *Client) Get(ctx context.Context, key string, dest any) (ReadResult, error) {
+	if err := ctx.Err(); err != nil {
+		return Canceled, err
+	}
 	if c == nil {
-		return false
+		return Disabled, nil
 	}
 	data, err := c.redis.Get(ctx, c.userKey(ctx, key)).Bytes()
-	return err == nil && json.Unmarshal(data, dest) == nil
+	if ctx.Err() != nil {
+		return Canceled, ctx.Err()
+	}
+	if errors.Is(err, redis.Nil) {
+		return Miss, nil
+	}
+	if err != nil {
+		return RedisError, err
+	}
+	// Пустые отчёты и списки хранятся как {} и []. JSON null для них недопустим.
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return DecodeError, errors.New("ожидался объект или массив, получен null")
+	}
+	if err := json.Unmarshal(data, dest); err != nil {
+		return DecodeError, err
+	}
+	return Hit, nil
 }
 
 func (c *Client) Set(ctx context.Context, key string, value any, ttl time.Duration) {
@@ -81,14 +113,5 @@ func (c *Client) Set(ctx context.Context, key string, value any, ttl time.Durati
 	}
 	if err := c.redis.Set(ctx, c.userKey(ctx, key), data, ttl).Err(); err != nil {
 		log.Printf("Ledger: не удалось записать кеш Redis: %v", err)
-	}
-}
-
-func (c *Client) Delete(ctx context.Context, key string) {
-	if c == nil {
-		return
-	}
-	if err := c.redis.Del(ctx, c.userKey(ctx, key)).Err(); err != nil {
-		log.Printf("Ledger: не удалось сбросить кеш Redis: %v", err)
 	}
 }

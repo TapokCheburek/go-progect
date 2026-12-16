@@ -33,6 +33,10 @@ func (s *Ledger) SetBudget(ctx context.Context, budget domain.Budget) error {
 	return s.repos.Budgets().Save(ctx, budget)
 }
 
+func (s *Ledger) BudgetVersion(ctx context.Context) (int64, error) {
+	return s.repos.Budgets().BudgetVersion(ctx)
+}
+
 func (s *Ledger) ListBudgets(ctx context.Context) ([]domain.Budget, error) {
 	return s.repos.Budgets().List(ctx)
 }
@@ -89,6 +93,10 @@ func (s *Ledger) SaveBudgets(ctx context.Context, items []domain.Budget) error {
 		}
 		return nil
 	})
+}
+
+func (s *Ledger) ReportVersion(ctx context.Context) (int64, error) {
+	return s.repos.Transactions().ReportVersion(ctx)
 }
 
 func (s *Ledger) GetReportSummary(ctx context.Context, from, to string) (map[string]float64, error) {

@@ -93,15 +93,15 @@
 				
 				<option value="file18">Ledger/internal/app/app.go (72.7%)</option>
 				
-				<option value="file19">Ledger/internal/app/cache.go (9.1%)</option>
+				<option value="file19">Ledger/internal/app/cache.go (74.5%)</option>
 				
-				<option value="file20">Ledger/internal/cache/cache.go (48.5%)</option>
+				<option value="file20">Ledger/internal/cache/cache.go (73.2%)</option>
 				
 				<option value="file21">Ledger/internal/db/db.go (42.1%)</option>
 				
 				<option value="file22">Ledger/internal/domain/budget.go (100.0%)</option>
 				
-				<option value="file23">Ledger/internal/domain/transaction.go (63.6%)</option>
+				<option value="file23">Ledger/internal/domain/transaction.go (90.9%)</option>
 				
 				<option value="file24">Ledger/internal/grpcserver/auth.go (0.0%)</option>
 				
@@ -109,15 +109,15 @@
 				
 				<option value="file26">Ledger/internal/identity/identity.go (100.0%)</option>
 				
-				<option value="file27">Ledger/internal/repository/pg/budget.go (31.8%)</option>
+				<option value="file27">Ledger/internal/repository/pg/budget.go (80.0%)</option>
 				
 				<option value="file28">Ledger/internal/repository/pg/repository.go (90.0%)</option>
 				
-				<option value="file29">Ledger/internal/repository/pg/transaction.go (50.0%)</option>
+				<option value="file29">Ledger/internal/repository/pg/transaction.go (84.6%)</option>
 				
-				<option value="file30">Ledger/internal/service/bulk.go (0.0%)</option>
+				<option value="file30">Ledger/internal/service/bulk.go (83.7%)</option>
 				
-				<option value="file31">Ledger/internal/service/service.go (28.7%)</option>
+				<option value="file31">Ledger/internal/service/service.go (78.0%)</option>
 				
 				<option value="file32">Ledger/ledger.go (0.0%)</option>
 				
@@ -3082,25 +3082,25 @@ type App struct {
 }
 
 func Open(ctx context.Context) (*App, error) {
-        <span class="cov10" title="3">conn, err := db.Open(ctx)
+        <span class="cov10" title="7">conn, err := db.Open(ctx)
         if err != nil </span>{
                 <span class="cov0" title="0">return nil, err
 </span>        }
-        <span class="cov10" title="3">log.Println("Ledger: подключение к PostgreSQL установлено")
+        <span class="cov10" title="7">log.Println("Ledger: подключение к PostgreSQL установлено")
         app := &amp;App{
                 DB:     conn,
                 cache:  cache.Open(ctx),
                 Ledger: service.New(pg.New(conn)),
 </span>        }
-        <span class="cov10" title="3">if err := ctx.Err(); err != nil </span>{
+        <span class="cov10" title="7">if err := ctx.Err(); err != nil </span>{
                 <span class="cov0" title="0">app.Reset()
                 return nil, err
 </span>        }
-        <span class="cov10" title="3">return app, nil</span>
+        <span class="cov10" title="7">return app, nil</span>
 }
 
 func (a *App) Reset() {
-        <span class="cov10" title="3">a.cache.Close()
+        <span class="cov10" title="7">a.cache.Close()
         a.DB.Close()
 </span>}
 </pre>
@@ -3110,74 +3110,117 @@ func (a *App) Reset() {
 import (
         "context"
         "encoding/json"
+        "expvar"
+        "fmt"
         "io"
+        "log"
         "time"
 
+        "Ledger/internal/cache"
         "Ledger/internal/domain"
 )
 
-const budgetsKey = "budgets:all"
+var cacheReads = expvar.NewMap("ledger_cache_reads_total")
 
-func (a *App) SetBudget(ctx context.Context, b domain.Budget) error {
-        <span class="cov10" title="3">if err := a.Ledger.SetBudget(ctx, b); err != nil </span>{
-                <span class="cov0" title="0">return err
+func (a *App) readCache(ctx context.Context, name, key string, dest any) cache.ReadResult {
+        <span class="cov10" title="26">result, err := a.cache.Get(ctx, key, dest)
+        if result == cache.Disabled </span>{
+                <span class="cov0" title="0">return result
 </span>        }
-        <span class="cov10" title="3">a.cache.Delete(ctx, budgetsKey)
-        return nil</span>
+        // Счётчики общие для процесса. В метках нет ID пользователя, дат и версий.
+        <span class="cov10" title="26">label := name + "." + string(result)
+        cacheReads.Add(label, 1)
+        total := cacheReads.Get(label)
+        if err != nil </span>{
+                <span class="cov4" title="4">log.Printf("Ledger: cache=%s result=%s total=%s error_type=%T", name, result, total, err)
+</span>        } else {
+                <span class="cov9" title="22">log.Printf("Ledger: cache=%s result=%s total=%s", name, result, total)
+</span>        }
+        <span class="cov10" title="26">return result</span>
 }
 
 func (a *App) ListBudgets(ctx context.Context) ([]domain.Budget, error) {
-        <span class="cov0" title="0">var budgets []domain.Budget
-        if a.cache.Get(ctx, budgetsKey, &amp;budgets) &amp;&amp; budgets != nil </span>{
-                <span class="cov0" title="0">return budgets, nil
+        <span class="cov4" title="4">if a.cache == nil </span>{
+                <span class="cov0" title="0">return a.Ledger.ListBudgets(ctx)
 </span>        }
-        <span class="cov0" title="0">budgets, err := a.Ledger.ListBudgets(ctx)
+        <span class="cov4" title="4">version, err := a.Ledger.BudgetVersion(ctx)
         if err != nil </span>{
                 <span class="cov0" title="0">return nil, err
 </span>        }
-        <span class="cov0" title="0">a.cache.Set(ctx, budgetsKey, budgets, 15*time.Second)
-        return budgets, nil</span>
+        // Запоздавший Set сохранит старый список только под прочитанной версией.
+        <span class="cov4" title="4">key := fmt.Sprintf("budgets:all:v%d", version)
+        var budgets []domain.Budget
+        result := a.readCache(ctx, "budgets", key, &amp;budgets)
+        switch result </span>{
+        case cache.Hit:
+                <span class="cov0" title="0">return budgets, nil</span>
+        case cache.Canceled:
+                <span class="cov0" title="0">return nil, ctx.Err()</span>
+        }
+        <span class="cov4" title="4">budgets, err = a.Ledger.ListBudgets(ctx)
+        if err != nil </span>{
+                <span class="cov0" title="0">return nil, err
+</span>        }
+        <span class="cov4" title="4">if result == cache.Miss </span>{
+                <span class="cov4" title="3">a.cache.Set(ctx, key, budgets, 15*time.Second)
+</span>        }
+        <span class="cov4" title="4">if err := ctx.Err(); err != nil </span>{
+                <span class="cov0" title="0">return nil, err
+</span>        }
+        <span class="cov4" title="4">return budgets, nil</span>
 }
 
 func (a *App) LoadBudgets(ctx context.Context, r io.Reader) error {
-        <span class="cov0" title="0">var budgets []domain.Budget
+        <span class="cov1" title="1">var budgets []domain.Budget
         if err := json.NewDecoder(r).Decode(&amp;budgets); err != nil </span>{
                 <span class="cov0" title="0">return domain.ErrReadJSON
 </span>        }
-        <span class="cov0" title="0">if err := a.Ledger.SaveBudgets(ctx, budgets); err != nil </span>{
-                <span class="cov0" title="0">return err
-</span>        }
-        <span class="cov0" title="0">a.cache.Delete(ctx, budgetsKey)
-        return nil</span>
+        <span class="cov1" title="1">return a.Ledger.SaveBudgets(ctx, budgets)</span>
 }
 
 func (a *App) GetReportSummary(ctx context.Context, from, to time.Time) (map[string]float64, error) {
-        <span class="cov0" title="0">if err := ctx.Err(); err != nil </span>{
+        <span class="cov9" title="22">if err := ctx.Err(); err != nil </span>{
                 <span class="cov0" title="0">return nil, err
 </span>        }
-        <span class="cov0" title="0">start, end := from.Format(time.DateOnly), to.Format(time.DateOnly)
-        key := "report:summary:" + start + ":" + end
+        <span class="cov9" title="22">start, end := from.Format(time.DateOnly), to.Format(time.DateOnly)
+        if a.cache == nil </span>{
+                <span class="cov0" title="0">return a.Ledger.GetReportSummary(ctx, start, end)
+</span>        }
+        <span class="cov9" title="22">version, err := a.Ledger.ReportVersion(ctx)
+        if err != nil </span>{
+                <span class="cov0" title="0">return nil, err
+</span>        }
+        // Даже если во время расчёта появится расход, результат останется под старым ключом.
+        <span class="cov9" title="22">key := fmt.Sprintf("report:summary:v%d:%s:%s", version, start, end)
         var summary map[string]float64
-        if !a.cache.Get(ctx, key, &amp;summary) || summary == nil </span>{
-                <span class="cov0" title="0">var err error
-                summary, err = a.Ledger.GetReportSummary(ctx, start, end)
-                if err != nil </span>{
-                        <span class="cov0" title="0">return nil, err
-</span>                }
-                <span class="cov0" title="0">a.cache.Set(ctx, key, summary, 30*time.Second)</span>
+        result := a.readCache(ctx, "report", key, &amp;summary)
+        switch result </span>{
+        case cache.Hit:
+                <span class="cov6" title="7">return summary, nil</span>
+        case cache.Canceled:
+                <span class="cov0" title="0">return nil, ctx.Err()</span>
         }
-        <span class="cov0" title="0">if err := ctx.Err(); err != nil </span>{
+        <span class="cov8" title="15">summary, err = a.Ledger.GetReportSummary(ctx, start, end)
+        if err != nil </span>{
                 <span class="cov0" title="0">return nil, err
 </span>        }
-        <span class="cov0" title="0">return summary, nil</span>
+        <span class="cov8" title="15">if result == cache.Miss </span>{
+                <span class="cov7" title="12">a.cache.Set(ctx, key, summary, 30*time.Second)
+</span>        }
+        <span class="cov8" title="15">if err := ctx.Err(); err != nil </span>{
+                <span class="cov0" title="0">return nil, err
+</span>        }
+        <span class="cov8" title="15">return summary, nil</span>
 }
 </pre>
 		
 		<pre class="file" id="file20" style="display: none">package cache
 
 import (
+        "bytes"
         "context"
         "encoding/json"
+        "errors"
         "log"
         "os"
         "strconv"
@@ -3194,21 +3237,21 @@ type Client struct {
 }
 
 func Open(ctx context.Context) *Client {
-        <span class="cov10" title="3">addr := os.Getenv("REDIS_ADDR")
+        <span class="cov5" title="7">addr := os.Getenv("REDIS_ADDR")
         if addr == "" </span>{
                 <span class="cov0" title="0">addr = "localhost:6379"
 </span>        }
-        <span class="cov10" title="3">var db int
+        <span class="cov5" title="7">var db int
         if value := os.Getenv("REDIS_DB"); value != "" </span>{
-                <span class="cov10" title="3">n, err := strconv.Atoi(value)
+                <span class="cov3" title="3">n, err := strconv.Atoi(value)
                 if err != nil || n &lt; 0 </span>{
                         <span class="cov0" title="0">log.Print("Ledger: некорректный REDIS_DB, кеш отключён")
                         return nil
 </span>                }
-                <span class="cov10" title="3">db = n</span>
+                <span class="cov3" title="3">db = n</span>
         }
 
-        <span class="cov10" title="3">c := redis.NewClient(&amp;redis.Options{
+        <span class="cov5" title="7">c := redis.NewClient(&amp;redis.Options{
                 Addr:                  addr,
                 DB:                    db,
                 Password:              os.Getenv("REDIS_PASSWORD"),
@@ -3222,49 +3265,70 @@ func Open(ctx context.Context) *Client {
         if err := c.Ping(ctx).Err(); err != nil </span>{
                 <span class="cov0" title="0">log.Printf("Ledger: Redis недоступен, используем PostgreSQL: %v", err)
 </span>        } else {
-                <span class="cov10" title="3">log.Printf("Ledger: подключение к Redis установлено (%s, DB %d)", addr, db)
+                <span class="cov5" title="7">log.Printf("Ledger: подключение к Redis установлено (%s, DB %d)", addr, db)
 </span>        }
-        <span class="cov10" title="3">return &amp;Client{redis: c, prefix: os.Getenv("REDIS_KEY_PREFIX")}</span>
+        <span class="cov5" title="7">return &amp;Client{redis: c, prefix: os.Getenv("REDIS_KEY_PREFIX")}</span>
 }
 
 func (c *Client) Close() {
-        <span class="cov10" title="3">if c != nil </span>{
-                <span class="cov10" title="3">c.redis.Close()
+        <span class="cov5" title="7">if c != nil </span>{
+                <span class="cov5" title="7">c.redis.Close()
 </span>        }
 }
 
 func (c *Client) userKey(ctx context.Context, key string) string {
-        <span class="cov10" title="3">return c.prefix + "user:" + identity.UserID(ctx) + ":" + key
+        <span class="cov10" title="45">return c.prefix + "user:" + identity.UserID(ctx) + ":" + key
 </span>}
 
-// Get считает отсутствие ключа, сбой Redis и повреждённый JSON промахом кеша.
-func (c *Client) Get(ctx context.Context, key string, dest any) bool {
-        <span class="cov0" title="0">if c == nil </span>{
-                <span class="cov0" title="0">return false
+type ReadResult string
+
+const (
+        Hit         ReadResult = "hit"
+        Miss        ReadResult = "miss"
+        RedisError  ReadResult = "redis_error"
+        DecodeError ReadResult = "decode_error"
+        Disabled    ReadResult = "disabled"
+        Canceled    ReadResult = "canceled"
+)
+
+// Get возвращает Miss только для отсутствующего ключа. dest можно использовать только при Hit.
+func (c *Client) Get(ctx context.Context, key string, dest any) (ReadResult, error) {
+        <span class="cov8" title="28">if err := ctx.Err(); err != nil </span>{
+                <span class="cov0" title="0">return Canceled, err
 </span>        }
-        <span class="cov0" title="0">data, err := c.redis.Get(ctx, c.userKey(ctx, key)).Bytes()
-        return err == nil &amp;&amp; json.Unmarshal(data, dest) == nil</span>
+        <span class="cov8" title="28">if c == nil </span>{
+                <span class="cov0" title="0">return Disabled, nil
+</span>        }
+        <span class="cov8" title="28">data, err := c.redis.Get(ctx, c.userKey(ctx, key)).Bytes()
+        if ctx.Err() != nil </span>{
+                <span class="cov0" title="0">return Canceled, ctx.Err()
+</span>        }
+        <span class="cov8" title="28">if errors.Is(err, redis.Nil) </span>{
+                <span class="cov7" title="15">return Miss, nil
+</span>        }
+        <span class="cov7" title="13">if err != nil </span>{
+                <span class="cov3" title="3">return RedisError, err
+</span>        }
+        // Пустые отчёты и списки хранятся как {} и []. JSON null для них недопустим.
+        <span class="cov6" title="10">if bytes.Equal(bytes.TrimSpace(data), []byte("null")) </span>{
+                <span class="cov0" title="0">return DecodeError, errors.New("ожидался объект или массив, получен null")
+</span>        }
+        <span class="cov6" title="10">if err := json.Unmarshal(data, dest); err != nil </span>{
+                <span class="cov1" title="1">return DecodeError, err
+</span>        }
+        <span class="cov6" title="9">return Hit, nil</span>
 }
 
 func (c *Client) Set(ctx context.Context, key string, value any, ttl time.Duration) {
-        <span class="cov0" title="0">if c == nil </span>{
+        <span class="cov7" title="17">if c == nil </span>{
                 <span class="cov0" title="0">return
 </span>        }
-        <span class="cov0" title="0">data, err := json.Marshal(value)
+        <span class="cov7" title="17">data, err := json.Marshal(value)
         if err != nil </span>{
                 <span class="cov0" title="0">return
 </span>        }
-        <span class="cov0" title="0">if err := c.redis.Set(ctx, c.userKey(ctx, key), data, ttl).Err(); err != nil </span>{
+        <span class="cov7" title="17">if err := c.redis.Set(ctx, c.userKey(ctx, key), data, ttl).Err(); err != nil </span>{
                 <span class="cov0" title="0">log.Printf("Ledger: не удалось записать кеш Redis: %v", err)
-</span>        }
-}
-
-func (c *Client) Delete(ctx context.Context, key string) {
-        <span class="cov10" title="3">if c == nil </span>{
-                <span class="cov0" title="0">return
-</span>        }
-        <span class="cov10" title="3">if err := c.redis.Del(ctx, c.userKey(ctx, key)).Err(); err != nil </span>{
-                <span class="cov0" title="0">log.Printf("Ledger: не удалось сбросить кеш Redis: %v", err)
 </span>        }
 }
 </pre>
@@ -3285,15 +3349,15 @@ import (
 )
 
 func Open(ctx context.Context) (*sql.DB, error) {
-        <span class="cov10" title="3">conn, err := sql.Open("pgx", dsn())
+        <span class="cov10" title="7">conn, err := sql.Open("pgx", dsn())
         if err != nil </span>{
                 <span class="cov0" title="0">return nil, fmt.Errorf("открытие PostgreSQL: %w", err)
 </span>        }
 
-        <span class="cov10" title="3">conn.SetMaxOpenConns(10)
+        <span class="cov10" title="7">conn.SetMaxOpenConns(10)
         conn.SetMaxIdleConns(5)
 </span>
-        <span class="cov10" title="3">if err := conn.PingContext(ctx); err != nil </span>{
+        <span class="cov10" title="7">if err := conn.PingContext(ctx); err != nil </span>{
                 <span class="cov0" title="0">conn.Close()
                 var configErr *pgconn.ParseConfigError
                 if errors.As(err, &amp;configErr) </span>{
@@ -3301,12 +3365,12 @@ func Open(ctx context.Context) (*sql.DB, error) {
 </span>                }
                 <span class="cov0" title="0">return nil, fmt.Errorf("подключение к PostgreSQL: %w", err)</span>
         }
-        <span class="cov10" title="3">return conn, nil</span>
+        <span class="cov10" title="7">return conn, nil</span>
 }
 
 func dsn() string {
-        <span class="cov10" title="3">if value := os.Getenv("DATABASE_URL"); value != "" </span>{
-                <span class="cov10" title="3">return value
+        <span class="cov10" title="7">if value := os.Getenv("DATABASE_URL"); value != "" </span>{
+                <span class="cov10" title="7">return value
 </span>        }
         <span class="cov0" title="0">address := url.URL{
                 Scheme:   "postgres",
@@ -3334,13 +3398,13 @@ type Budget struct {
 }
 
 func (b Budget) Validate() error {
-        <span class="cov10" title="9">if b.Limit &lt;= 0 </span>{
+        <span class="cov10" title="22">if b.Limit &lt;= 0 </span>{
                 <span class="cov3" title="2">return ErrNegativeLimit
 </span>        }
-        <span class="cov8" title="7">if b.Category == "" </span>{
+        <span class="cov9" title="20">if b.Category == "" </span>{
                 <span class="cov3" title="2">return ErrNullCategory
 </span>        }
-        <span class="cov7" title="5">return nil</span>
+        <span class="cov9" title="18">return nil</span>
 }
 </pre>
 		
@@ -3357,22 +3421,22 @@ type Transaction struct {
 }
 
 func (t Transaction) Validate() error {
-        <span class="cov10" title="10">if t.Amount &lt;= 0 </span>{
-                <span class="cov3" title="2">return ErrNegativeAmount
+        <span class="cov10" title="25">if t.Amount &lt;= 0 </span>{
+                <span class="cov2" title="2">return ErrNegativeAmount
 </span>        }
-        <span class="cov9" title="8">if t.Category == "" </span>{
-                <span class="cov3" title="2">return ErrNullCategory
+        <span class="cov9" title="23">if t.Category == "" </span>{
+                <span class="cov2" title="2">return ErrNullCategory
 </span>        }
-        <span class="cov8" title="6">return nil</span>
+        <span class="cov9" title="21">return nil</span>
 }
 
 func (t Transaction) ParsedDate() (time.Time, error) {
-        <span class="cov5" title="3">if t.Date == "" </span>{
-                <span class="cov5" title="3">return time.Now(), nil
+        <span class="cov9" title="18">if t.Date == "" </span>{
+                <span class="cov4" title="3">return time.Now(), nil
 </span>        }
-        <span class="cov0" title="0">for _, layout := range []string{time.DateOnly, "02.01.2006"} </span>{
-                <span class="cov0" title="0">if date, err := time.Parse(layout, t.Date); err == nil </span>{
-                        <span class="cov0" title="0">return date, nil
+        <span class="cov8" title="15">for _, layout := range []string{time.DateOnly, "02.01.2006"} </span>{
+                <span class="cov8" title="15">if date, err := time.Parse(layout, t.Date); err == nil </span>{
+                        <span class="cov8" title="15">return date, nil
 </span>                }
         }
         <span class="cov0" title="0">return time.Time{}, ErrInvalidDate</span>
@@ -3584,11 +3648,11 @@ import "context"
 type userKey struct{}
 
 func WithUserID(ctx context.Context, id string) context.Context {
-        <span class="cov4" title="3">return context.WithValue(ctx, userKey{}, id)
+        <span class="cov5" title="14">return context.WithValue(ctx, userKey{}, id)
 </span>}
 
 func UserID(ctx context.Context) string {
-        <span class="cov10" title="17">id, _ := ctx.Value(userKey{}).(string)
+        <span class="cov10" title="177">id, _ := ctx.Value(userKey{}).(string)
         return id
 </span>}
 </pre>
@@ -3609,49 +3673,64 @@ type BudgetRepository struct {
 }
 
 func (r BudgetRepository) Save(ctx context.Context, budget domain.Budget) error {
-        <span class="cov10" title="3">_, err := r.db.ExecContext(ctx, `
-                INSERT INTO budgets (user_id, category, limit_amount)
-                VALUES ($1, $2, $3)
-                ON CONFLICT (user_id, category) DO UPDATE SET limit_amount = EXCLUDED.limit_amount`,
+        // Бюджет и версия списка меняются атомарно, в том числе при загрузке из JSON.
+        <span class="cov9" title="16">_, err := r.db.ExecContext(ctx, `
+                WITH saved AS (
+                        INSERT INTO budgets (user_id, category, limit_amount)
+                        VALUES ($1, $2, $3)
+                        ON CONFLICT (user_id, category) DO UPDATE SET limit_amount = EXCLUDED.limit_amount
+                        RETURNING user_id
+                )
+                INSERT INTO budget_versions (user_id, version)
+                SELECT user_id, 1 FROM saved
+                ON CONFLICT (user_id) DO UPDATE SET version = budget_versions.version + 1`,
                 identity.UserID(ctx), budget.Category, budget.Limit)
         return err
 </span>}
 
+func (r BudgetRepository) BudgetVersion(ctx context.Context) (int64, error) {
+        <span class="cov5" title="4">var version int64
+        err := r.db.QueryRowContext(ctx, `
+                SELECT COALESCE((SELECT version FROM budget_versions WHERE user_id = $1), 0)`,
+                identity.UserID(ctx)).Scan(&amp;version)
+        return version, err
+</span>}
+
 func (r BudgetRepository) GetByCategory(ctx context.Context, category string) (domain.Budget, bool, error) {
         // Блокировка удерживается до завершения транзакции добавления расхода.
-        <span class="cov10" title="3">var limit float64
+        <span class="cov10" title="18">var limit float64
         err := r.db.QueryRowContext(ctx,
                 "SELECT limit_amount FROM budgets WHERE user_id = $1 AND category = $2 FOR UPDATE",
                 identity.UserID(ctx), category).Scan(&amp;limit)
         if errors.Is(err, sql.ErrNoRows) </span>{
                 <span class="cov0" title="0">return domain.Budget{}, false, nil
 </span>        }
-        <span class="cov10" title="3">if err != nil </span>{
+        <span class="cov10" title="18">if err != nil </span>{
                 <span class="cov0" title="0">return domain.Budget{}, false, err
 </span>        }
-        <span class="cov10" title="3">return domain.Budget{Category: category, Limit: limit}, true, nil</span>
+        <span class="cov10" title="18">return domain.Budget{Category: category, Limit: limit}, true, nil</span>
 }
 
 func (r BudgetRepository) List(ctx context.Context) ([]domain.Budget, error) {
-        <span class="cov0" title="0">rows, err := r.db.QueryContext(ctx,
+        <span class="cov5" title="4">rows, err := r.db.QueryContext(ctx,
                 "SELECT category, limit_amount FROM budgets WHERE user_id = $1 ORDER BY category", identity.UserID(ctx))
         if err != nil </span>{
                 <span class="cov0" title="0">return nil, err
 </span>        }
-        <span class="cov0" title="0">defer rows.Close()
+        <span class="cov5" title="4">defer rows.Close()
 </span>
-        <span class="cov0" title="0">budgets := []domain.Budget{}
+        <span class="cov5" title="4">budgets := []domain.Budget{}
         for rows.Next() </span>{
-                <span class="cov0" title="0">var budget domain.Budget
+                <span class="cov5" title="4">var budget domain.Budget
                 if err := rows.Scan(&amp;budget.Category, &amp;budget.Limit); err != nil </span>{
                         <span class="cov0" title="0">return nil, err
 </span>                }
-                <span class="cov0" title="0">budgets = append(budgets, budget)</span>
+                <span class="cov5" title="4">budgets = append(budgets, budget)</span>
         }
-        <span class="cov0" title="0">if err := rows.Err(); err != nil </span>{
+        <span class="cov5" title="4">if err := rows.Err(); err != nil </span>{
                 <span class="cov0" title="0">return nil, err
 </span>        }
-        <span class="cov0" title="0">return budgets, nil</span>
+        <span class="cov5" title="4">return budgets, nil</span>
 }
 </pre>
 		
@@ -3676,28 +3755,28 @@ type Repositories struct {
 }
 
 func New(db *sql.DB) *Repositories {
-        <span class="cov10" title="3">return &amp;Repositories{db: db}
+        <span class="cov5" title="7">return &amp;Repositories{db: db}
 </span>}
 
 func (r *Repositories) Budgets() domain.BudgetRepository {
-        <span class="cov10" title="3">return BudgetRepository{db: r.db}
+        <span class="cov8" title="23">return BudgetRepository{db: r.db}
 </span>}
 
 func (r *Repositories) Transactions() domain.TransactionRepository {
-        <span class="cov10" title="3">return TransactionRepository{db: r.db}
+        <span class="cov10" title="40">return TransactionRepository{db: r.db}
 </span>}
 
 func (r *Repositories) InTransaction(ctx context.Context, run func(domain.BudgetRepository, domain.TransactionRepository) error) error {
-        <span class="cov10" title="3">tx, err := r.db.BeginTx(ctx, nil)
+        <span class="cov8" title="19">tx, err := r.db.BeginTx(ctx, nil)
         if err != nil </span>{
                 <span class="cov0" title="0">return err
 </span>        }
-        <span class="cov10" title="3">defer tx.Rollback()
+        <span class="cov8" title="19">defer tx.Rollback()
 </span>
-        <span class="cov10" title="3">if err := run(BudgetRepository{db: tx}, TransactionRepository{db: tx}); err != nil </span>{
-                <span class="cov1" title="1">return err
+        <span class="cov8" title="19">if err := run(BudgetRepository{db: tx}, TransactionRepository{db: tx}); err != nil </span>{
+                <span class="cov2" title="2">return err
 </span>        }
-        <span class="cov6" title="2">return tx.Commit()</span>
+        <span class="cov7" title="17">return tx.Commit()</span>
 }
 </pre>
 		
@@ -3716,72 +3795,89 @@ type TransactionRepository struct {
 }
 
 func (r TransactionRepository) Add(ctx context.Context, tx domain.Transaction) (domain.Transaction, error) {
-        <span class="cov6" title="2">err := r.db.QueryRowContext(ctx, `
-                INSERT INTO expenses (user_id, amount, category, description, date)
-                VALUES ($1, $2, $3, $4, $5)
-                RETURNING id, amount`, identity.UserID(ctx), tx.Amount, tx.Category, tx.Description, tx.Date).Scan(&amp;tx.ID, &amp;tx.Amount)
+        // Расход и новая версия отчётов становятся видны всем экземплярам Ledger одновременно.
+        <span class="cov9" title="16">err := r.db.QueryRowContext(ctx, `
+                WITH added AS (
+                        INSERT INTO expenses (user_id, amount, category, description, date)
+                        VALUES ($1, $2, $3, $4, $5)
+                        RETURNING id, amount, user_id
+                ), bumped AS (
+                        INSERT INTO report_versions (user_id, version)
+                        SELECT user_id, 1 FROM added
+                        ON CONFLICT (user_id) DO UPDATE SET version = report_versions.version + 1
+                )
+                SELECT id, amount FROM added`,
+                identity.UserID(ctx), tx.Amount, tx.Category, tx.Description, tx.Date).Scan(&amp;tx.ID, &amp;tx.Amount)
         if err != nil </span>{
                 <span class="cov0" title="0">return domain.Transaction{}, err
 </span>        }
-        <span class="cov6" title="2">return tx, nil</span>
+        <span class="cov9" title="16">return tx, nil</span>
 }
 
+func (r TransactionRepository) ReportVersion(ctx context.Context) (int64, error) {
+        <span class="cov10" title="22">var version int64
+        err := r.db.QueryRowContext(ctx, `
+                SELECT COALESCE((SELECT version FROM report_versions WHERE user_id = $1), 0)`,
+                identity.UserID(ctx)).Scan(&amp;version)
+        return version, err
+</span>}
+
 func (r TransactionRepository) List(ctx context.Context) ([]domain.Transaction, error) {
-        <span class="cov10" title="3">rows, err := r.db.QueryContext(ctx, `
+        <span class="cov4" title="3">rows, err := r.db.QueryContext(ctx, `
                 SELECT id, amount, category, COALESCE(description, ''), date
                 FROM expenses WHERE user_id = $1 ORDER BY date DESC, id DESC`, identity.UserID(ctx))
         if err != nil </span>{
                 <span class="cov0" title="0">return nil, err
 </span>        }
-        <span class="cov10" title="3">defer rows.Close()
+        <span class="cov4" title="3">defer rows.Close()
 </span>
-        <span class="cov10" title="3">transactions := []domain.Transaction{}
+        <span class="cov4" title="3">transactions := []domain.Transaction{}
         for rows.Next() </span>{
-                <span class="cov6" title="2">var tx domain.Transaction
+                <span class="cov3" title="2">var tx domain.Transaction
                 var date time.Time
                 if err := rows.Scan(&amp;tx.ID, &amp;tx.Amount, &amp;tx.Category, &amp;tx.Description, &amp;date); err != nil </span>{
                         <span class="cov0" title="0">return nil, err
 </span>                }
-                <span class="cov6" title="2">tx.Date = date.Format(time.DateOnly)
+                <span class="cov3" title="2">tx.Date = date.Format(time.DateOnly)
                 transactions = append(transactions, tx)</span>
         }
-        <span class="cov10" title="3">if err := rows.Err(); err != nil </span>{
+        <span class="cov4" title="3">if err := rows.Err(); err != nil </span>{
                 <span class="cov0" title="0">return nil, err
 </span>        }
-        <span class="cov10" title="3">return transactions, nil</span>
+        <span class="cov4" title="3">return transactions, nil</span>
 }
 
 func (r TransactionRepository) SumByCategory(ctx context.Context, category string, additionalAmount float64) (float64, error) {
-        <span class="cov10" title="3">var total float64
+        <span class="cov9" title="18">var total float64
 </span>        // Округляем новый расход так же, как при записи в expenses.amount.
-        <span class="cov10" title="3">err := r.db.QueryRowContext(ctx, `
+        <span class="cov9" title="18">err := r.db.QueryRowContext(ctx, `
                 SELECT COALESCE(SUM(amount), 0) + $3::numeric(14,2)
                 FROM expenses WHERE user_id = $1 AND category = $2`, identity.UserID(ctx), category, additionalAmount).Scan(&amp;total)
         return total, err
 </span>}
 
 func (r TransactionRepository) Categories(ctx context.Context, from, to string) ([]string, error) {
-        <span class="cov0" title="0">rows, err := r.db.QueryContext(ctx, `
+        <span class="cov8" title="15">rows, err := r.db.QueryContext(ctx, `
                 SELECT DISTINCT category FROM expenses
                 WHERE user_id = $1 AND date BETWEEN $2 AND $3`, identity.UserID(ctx), from, to)
         if err != nil </span>{
                 <span class="cov0" title="0">return nil, err
 </span>        }
-        <span class="cov0" title="0">defer rows.Close()
+        <span class="cov8" title="15">defer rows.Close()
 </span>
-        <span class="cov0" title="0">var categories []string
+        <span class="cov8" title="15">var categories []string
         for rows.Next() </span>{
-                <span class="cov0" title="0">var category string
+                <span class="cov8" title="14">var category string
                 if err := rows.Scan(&amp;category); err != nil </span>{
                         <span class="cov0" title="0">return nil, err
 </span>                }
-                <span class="cov0" title="0">categories = append(categories, category)</span>
+                <span class="cov8" title="14">categories = append(categories, category)</span>
         }
-        <span class="cov0" title="0">return categories, rows.Err()</span>
+        <span class="cov8" title="15">return categories, rows.Err()</span>
 }
 
 func (r TransactionRepository) SumForPeriod(ctx context.Context, category, from, to string) (float64, error) {
-        <span class="cov0" title="0">var sum float64
+        <span class="cov8" title="14">var sum float64
         err := r.db.QueryRowContext(ctx, `
                 SELECT COALESCE(SUM(amount), 0) FROM expenses
                 WHERE user_id = $1 AND category = $2 AND date BETWEEN $3 AND $4`,
@@ -3820,79 +3916,79 @@ type ImportSummary struct {
 }
 
 func (s *Ledger) ImportTransactions(ctx context.Context, transactions []domain.Transaction, workers int) (ImportSummary, error) {
-        <span class="cov0" title="0">if workers &lt;= 0 </span>{
+        <span class="cov1" title="1">if workers &lt;= 0 </span>{
                 <span class="cov0" title="0">workers = 4
 </span>        }
 
-        <span class="cov0" title="0">jobs := make(chan importJob)
+        <span class="cov1" title="1">jobs := make(chan importJob)
         results := make(chan ImportResult)
         var workersWG, collectorWG sync.WaitGroup
         var summary ImportSummary
         var mu sync.Mutex
 </span>
-        <span class="cov0" title="0">collectorWG.Go(func() </span>{
-                <span class="cov0" title="0">for result := range results </span>{
-                        <span class="cov0" title="0">mu.Lock()
+        <span class="cov1" title="1">collectorWG.Go(func() </span>{
+                <span class="cov1" title="1">for result := range results </span>{
+                        <span class="cov10" title="2">mu.Lock()
                         if result.Err == nil </span>{
-                                <span class="cov0" title="0">summary.Accepted++
+                                <span class="cov1" title="1">summary.Accepted++
 </span>                        } else {
-                                <span class="cov0" title="0">summary.Rejected++
+                                <span class="cov1" title="1">summary.Rejected++
                                 summary.Errors = append(summary.Errors, result)
 </span>                        }
-                        <span class="cov0" title="0">mu.Unlock()</span>
+                        <span class="cov10" title="2">mu.Unlock()</span>
                 }
         })
 
-        <span class="cov0" title="0">for range min(workers, len(transactions)) </span>{
-                <span class="cov0" title="0">workersWG.Go(func() </span>{
-                        <span class="cov0" title="0">for job := range jobs </span>{
-                                <span class="cov0" title="0">if job.previous != nil </span>{
-                                        <span class="cov0" title="0">select </span>{
-                                        case &lt;-job.previous:<span class="cov0" title="0"></span>
+        <span class="cov1" title="1">for range min(workers, len(transactions)) </span>{
+                <span class="cov10" title="2">workersWG.Go(func() </span>{
+                        <span class="cov10" title="2">for job := range jobs </span>{
+                                <span class="cov10" title="2">if job.previous != nil </span>{
+                                        <span class="cov1" title="1">select </span>{
+                                        case &lt;-job.previous:<span class="cov1" title="1"></span>
                                         case &lt;-ctx.Done():
                                                 <span class="cov0" title="0">return</span>
                                         }
                                 }
-                                <span class="cov0" title="0">select </span>{
+                                <span class="cov10" title="2">select </span>{
                                 case &lt;-ctx.Done():
                                         <span class="cov0" title="0">return</span>
-                                default:<span class="cov0" title="0"></span>
+                                default:<span class="cov10" title="2"></span>
                                 }
-                                <span class="cov0" title="0">_, err := s.AddTransaction(ctx, job.tx)
+                                <span class="cov10" title="2">_, err := s.AddTransaction(ctx, job.tx)
                                 close(job.done)
 </span>                                // Сохранённую запись учитываем даже при отмене, прерванную не считаем отклонённой.
-                                <span class="cov0" title="0">if err != nil &amp;&amp; ctx.Err() != nil </span>{
+                                <span class="cov10" title="2">if err != nil &amp;&amp; ctx.Err() != nil </span>{
                                         <span class="cov0" title="0">return
 </span>                                }
-                                <span class="cov0" title="0">results &lt;- ImportResult{Index: job.index, Err: err}</span>
+                                <span class="cov10" title="2">results &lt;- ImportResult{Index: job.index, Err: err}</span>
                         }
                 })
         }
 
         // Внутри категории сохраняем порядок списаний из исходного массива.
-        <span class="cov0" title="0">last := make(map[string]&lt;-chan struct{})
+        <span class="cov1" title="1">last := make(map[string]&lt;-chan struct{})
 sendJobs:
         for i, tx := range transactions </span>{
-                <span class="cov0" title="0">job := importJob{index: i, tx: tx, previous: last[tx.Category], done: make(chan struct{})}
+                <span class="cov10" title="2">job := importJob{index: i, tx: tx, previous: last[tx.Category], done: make(chan struct{})}
                 select </span>{
                 case jobs &lt;- job:
-                        <span class="cov0" title="0">last[tx.Category] = job.done</span>
+                        <span class="cov10" title="2">last[tx.Category] = job.done</span>
                 case &lt;-ctx.Done():
                         <span class="cov0" title="0">break sendJobs</span>
                 }
         }
-        <span class="cov0" title="0">close(jobs)
+        <span class="cov1" title="1">close(jobs)
         workersWG.Wait()
         close(results)
         collectorWG.Wait()
 </span>
-        <span class="cov0" title="0">sort.Slice(summary.Errors, func(i, j int) bool </span>{
+        <span class="cov1" title="1">sort.Slice(summary.Errors, func(i, j int) bool </span>{
                 <span class="cov0" title="0">return summary.Errors[i].Index &lt; summary.Errors[j].Index
 </span>        })
-        <span class="cov0" title="0">if err := ctx.Err(); err != nil </span>{
+        <span class="cov1" title="1">if err := ctx.Err(); err != nil </span>{
                 <span class="cov0" title="0">return summary, fmt.Errorf("импорт транзакций прерван: %w", err)
 </span>        }
-        <span class="cov0" title="0">return summary, nil</span>
+        <span class="cov1" title="1">return summary, nil</span>
 }
 </pre>
 		
@@ -3921,84 +4017,92 @@ type Ledger struct {
 }
 
 func New(repos domain.Repositories) *Ledger {
-        <span class="cov10" title="3">return &amp;Ledger{repos: repos}
+        <span class="cov6" title="7">return &amp;Ledger{repos: repos}
 </span>}
 
 func (s *Ledger) SetBudget(ctx context.Context, budget domain.Budget) error {
-        <span class="cov10" title="3">if err := budget.Validate(); err != nil </span>{
+        <span class="cov8" title="15">if err := budget.Validate(); err != nil </span>{
                 <span class="cov0" title="0">return err
 </span>        }
-        <span class="cov10" title="3">return s.repos.Budgets().Save(ctx, budget)</span>
+        <span class="cov8" title="15">return s.repos.Budgets().Save(ctx, budget)</span>
 }
 
+func (s *Ledger) BudgetVersion(ctx context.Context) (int64, error) {
+        <span class="cov5" title="4">return s.repos.Budgets().BudgetVersion(ctx)
+</span>}
+
 func (s *Ledger) ListBudgets(ctx context.Context) ([]domain.Budget, error) {
-        <span class="cov0" title="0">return s.repos.Budgets().List(ctx)
+        <span class="cov5" title="4">return s.repos.Budgets().List(ctx)
 </span>}
 
 func (s *Ledger) AddTransaction(ctx context.Context, tx domain.Transaction) (domain.Transaction, error) {
-        <span class="cov10" title="3">if err := tx.Validate(); err != nil </span>{
+        <span class="cov9" title="18">if err := tx.Validate(); err != nil </span>{
                 <span class="cov0" title="0">return domain.Transaction{}, err
 </span>        }
-        <span class="cov10" title="3">date, err := tx.ParsedDate()
+        <span class="cov9" title="18">date, err := tx.ParsedDate()
         if err != nil </span>{
                 <span class="cov0" title="0">return domain.Transaction{}, err
 </span>        }
 
-        <span class="cov10" title="3">tx.ID = 0
+        <span class="cov9" title="18">tx.ID = 0
         tx.Date = date.Format(time.DateOnly)
         var created domain.Transaction
         err = s.repos.InTransaction(ctx, func(budgets domain.BudgetRepository, expenses domain.TransactionRepository) error </span>{
-                <span class="cov10" title="3">budget, found, err := budgets.GetByCategory(ctx, tx.Category)
+                <span class="cov9" title="18">budget, found, err := budgets.GetByCategory(ctx, tx.Category)
                 if err != nil </span>{
                         <span class="cov0" title="0">return err
 </span>                }
-                <span class="cov10" title="3">if !found </span>{
+                <span class="cov9" title="18">if !found </span>{
                         <span class="cov0" title="0">return domain.ErrBudget
 </span>                }
-                <span class="cov10" title="3">total, err := expenses.SumByCategory(ctx, tx.Category, tx.Amount)
+                <span class="cov9" title="18">total, err := expenses.SumByCategory(ctx, tx.Category, tx.Amount)
                 if err != nil </span>{
                         <span class="cov0" title="0">return err
 </span>                }
-                <span class="cov10" title="3">if total &gt; budget.Limit </span>{
-                        <span class="cov1" title="1">return domain.ErrBudget
+                <span class="cov9" title="18">if total &gt; budget.Limit </span>{
+                        <span class="cov3" title="2">return domain.ErrBudget
 </span>                }
-                <span class="cov6" title="2">created, err = expenses.Add(ctx, tx)
+                <span class="cov9" title="16">created, err = expenses.Add(ctx, tx)
                 return err</span>
         })
-        <span class="cov10" title="3">if err != nil </span>{
-                <span class="cov1" title="1">return domain.Transaction{}, err
+        <span class="cov9" title="18">if err != nil </span>{
+                <span class="cov3" title="2">return domain.Transaction{}, err
 </span>        }
-        <span class="cov6" title="2">return created, nil</span>
+        <span class="cov9" title="16">return created, nil</span>
 }
 
 func (s *Ledger) ListTransactions(ctx context.Context) ([]domain.Transaction, error) {
-        <span class="cov10" title="3">return s.repos.Transactions().List(ctx)
+        <span class="cov4" title="3">return s.repos.Transactions().List(ctx)
 </span>}
 
 func (s *Ledger) SaveBudgets(ctx context.Context, items []domain.Budget) error {
-        <span class="cov0" title="0">return s.repos.InTransaction(ctx, func(budgets domain.BudgetRepository, _ domain.TransactionRepository) error </span>{
-                <span class="cov0" title="0">for _, budget := range items </span>{
-                        <span class="cov0" title="0">if err := budget.Validate(); err != nil </span>{
+        <span class="cov1" title="1">return s.repos.InTransaction(ctx, func(budgets domain.BudgetRepository, _ domain.TransactionRepository) error </span>{
+                <span class="cov1" title="1">for _, budget := range items </span>{
+                        <span class="cov1" title="1">if err := budget.Validate(); err != nil </span>{
                                 <span class="cov0" title="0">return err
 </span>                        }
-                        <span class="cov0" title="0">if err := budgets.Save(ctx, budget); err != nil </span>{
+                        <span class="cov1" title="1">if err := budgets.Save(ctx, budget); err != nil </span>{
                                 <span class="cov0" title="0">return err
 </span>                        }
                 }
-                <span class="cov0" title="0">return nil</span>
+                <span class="cov1" title="1">return nil</span>
         })
 }
 
+func (s *Ledger) ReportVersion(ctx context.Context) (int64, error) {
+        <span class="cov10" title="22">return s.repos.Transactions().ReportVersion(ctx)
+</span>}
+
 func (s *Ledger) GetReportSummary(ctx context.Context, from, to string) (map[string]float64, error) {
-        <span class="cov0" title="0">if from &gt; to </span>{
+        <span class="cov8" title="15">if from &gt; to </span>{
                 <span class="cov0" title="0">return nil, errors.New("начало отчётного периода позже окончания")
 </span>        }
 
-        <span class="cov0" title="0">ctx, cancel := context.WithCancelCause(ctx)
+        <span class="cov8" title="15">ctx, cancel := context.WithCancelCause(ctx)
         heartbeatDone := make(chan struct{})
         go reportHeartbeat(ctx, heartbeatDone)
         defer func() </span>{
-                <span class="cov0" title="0">cause := context.Cause(ctx)
+                <span class="cov8" title="15">cause := context.Cause(ctx)
                 cancel(nil)
                 &lt;-heartbeatDone
                 if errors.Is(cause, context.DeadlineExceeded) || errors.Is(cause, context.Canceled) </span>{
@@ -4006,51 +4110,51 @@ func (s *Ledger) GetReportSummary(ctx context.Context, from, to string) (map[str
 </span>                }
         }()
 
-        <span class="cov0" title="0">expenses := s.repos.Transactions()
+        <span class="cov8" title="15">expenses := s.repos.Transactions()
         categories, err := expenses.Categories(ctx, from, to)
         if err != nil </span>{
                 <span class="cov0" title="0">return nil, err
 </span>        }
 
-        <span class="cov0" title="0">sums := make([]float64, len(categories))
+        <span class="cov8" title="15">sums := make([]float64, len(categories))
         var wg sync.WaitGroup
         for i, category := range categories </span>{
-                <span class="cov0" title="0">if ctx.Err() != nil </span>{
+                <span class="cov8" title="14">if ctx.Err() != nil </span>{
                         <span class="cov0" title="0">break</span>
                 }
-                <span class="cov0" title="0">wg.Go(func() </span>{
-                        <span class="cov0" title="0">if ctx.Err() != nil </span>{
+                <span class="cov8" title="14">wg.Go(func() </span>{
+                        <span class="cov8" title="14">if ctx.Err() != nil </span>{
                                 <span class="cov0" title="0">return
 </span>                        }
-                        <span class="cov0" title="0">sum, err := expenses.SumForPeriod(ctx, category, from, to)
+                        <span class="cov8" title="14">sum, err := expenses.SumForPeriod(ctx, category, from, to)
                         if err != nil </span>{
                                 <span class="cov0" title="0">cancel(err)
                                 return
 </span>                        }
-                        <span class="cov0" title="0">sums[i] = sum</span>
+                        <span class="cov8" title="14">sums[i] = sum</span>
                 })
         }
-        <span class="cov0" title="0">wg.Wait()
+        <span class="cov8" title="15">wg.Wait()
         if err := context.Cause(ctx); err != nil </span>{
                 <span class="cov0" title="0">return nil, err
 </span>        }
 
-        <span class="cov0" title="0">summary := make(map[string]float64, len(categories))
+        <span class="cov8" title="15">summary := make(map[string]float64, len(categories))
         for i, category := range categories </span>{
-                <span class="cov0" title="0">summary[category] = sums[i]
+                <span class="cov8" title="14">summary[category] = sums[i]
 </span>        }
-        <span class="cov0" title="0">return summary, nil</span>
+        <span class="cov8" title="15">return summary, nil</span>
 }
 
 func reportHeartbeat(ctx context.Context, done chan&lt;- struct{}) {
-        <span class="cov0" title="0">defer close(done)
+        <span class="cov8" title="15">defer close(done)
         ticker := time.NewTicker(400 * time.Millisecond)
         defer ticker.Stop()
 </span>
-        <span class="cov0" title="0">for </span>{
-                <span class="cov0" title="0">select </span>{
+        <span class="cov8" title="15">for </span>{
+                <span class="cov8" title="15">select </span>{
                 case &lt;-ctx.Done():
-                        <span class="cov0" title="0">return</span>
+                        <span class="cov8" title="15">return</span>
                 case &lt;-ticker.C:
                         <span class="cov0" title="0">if ctx.Err() == nil </span>{
                                 <span class="cov0" title="0">log.Print("Идёт расчёт отчёта")
@@ -5178,30 +5282,32 @@ import (
 )
 
 func Open(t testing.TB) ledger.Service {
-        <span class="cov10" title="3">t.Helper()
+        <span class="cov10" title="4">t.Helper()
 </span>        // У каждого теста свои ключи, в том числе при одновременном запуске двух модулей.
-        <span class="cov10" title="3">t.Setenv("REDIS_KEY_PREFIX", "test:"+rand.Text()+":")
+        <span class="cov10" title="4">t.Setenv("REDIS_KEY_PREFIX", "test:"+rand.Text()+":")
 </span>        // Если PostgreSQL переподключится, запросы не попадут в рабочие таблицы.
-        <span class="cov10" title="3">t.Setenv("PGOPTIONS", "-c search_path=pg_temp")
+        <span class="cov10" title="4">t.Setenv("PGOPTIONS", "-c search_path=pg_temp")
         instance, err := app.Open(t.Context())
         if err != nil </span>{
                 <span class="cov0" title="0">t.Fatal(err)
 </span>        }
-        <span class="cov10" title="3">t.Cleanup(instance.Reset)
+        <span class="cov10" title="4">t.Cleanup(instance.Reset)
         conn := instance.DB
         conn.SetMaxOpenConns(1)
 </span>
         // У временных таблиц собственные счётчики ID, независимые от SERIAL в public.
-        <span class="cov10" title="3">_, err = conn.ExecContext(t.Context(), `
+        <span class="cov10" title="4">_, err = conn.ExecContext(t.Context(), `
                 CREATE TEMP TABLE budgets (LIKE public.budgets INCLUDING CONSTRAINTS INCLUDING INDEXES);
                 ALTER TABLE pg_temp.budgets ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY;
                 CREATE TEMP TABLE expenses (LIKE public.expenses INCLUDING CONSTRAINTS INCLUDING INDEXES);
                 ALTER TABLE pg_temp.expenses ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY;
+                CREATE TEMP TABLE budget_versions (LIKE public.budget_versions INCLUDING INDEXES);
+                CREATE TEMP TABLE report_versions (LIKE public.report_versions INCLUDING INDEXES);
         `)
         if err != nil </span>{
                 <span class="cov0" title="0">t.Fatalf("подготовка временных таблиц PostgreSQL: %v", err)
 </span>        }
-        <span class="cov10" title="3">return instance</span>
+        <span class="cov10" title="4">return instance</span>
 }
 </pre>
 		
